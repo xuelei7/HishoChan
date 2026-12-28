@@ -423,3 +423,46 @@ test('音声で案を却下したら変更前の予定を保つ', async () => {
   assert.equal(tasks.draft.value, null)
   assert.deepEqual(tasks.confirmed.value, initial)
 })
+
+test('聞き返しや、肯定に続く訂正は確定と区別する', async () => {
+  const tasks = useTasks(initial)
+  const id = tasks.propose([moveWalk('08:30')])
+  for (const text of ['はい？', 'はい、でも9時に変更', 'はい、やめて']) {
+    tasks.input.value = text
+    await tasks.respond(day, id, async () => assert.fail('案を確定・却下してはいけない'))
+    assert.equal(tasks.draft.value.id, id)
+    assert.deepEqual(tasks.confirmed.value, initial)
+  }
+})
+
+test('確定を依頼する自然な言い方を最新の案への承認として扱う', async () => {
+  for (const phrase of ['確定して', '確定してください。', 'これで確定', 'はい、それで確定して下さい',
+    'この内容で確定します', '確定でお願いします', 'はい、お願いします', 'この案でお願いします']) {
+    const tasks = useTasks(initial)
+    const id = tasks.propose([moveWalk('08:30')])
+    tasks.input.value = phrase
+    await tasks.respond(day, id, async (target, approved) => {
+      assert.equal(approved, true)
+      tasks.accept(target)
+    })
+    assert.equal(tasks.draft.value, null, phrase)
+    assert.equal(schedule(tasks).rows[0].task.start_time, '08:30')
+  }
+})
+
+test('確定を含む否定や訂正、質問、古い案の確定指示では保存しない', async () => {
+  const tasks = useTasks(initial)
+  const old = tasks.propose([moveWalk('08:30')])
+  const id = tasks.propose([moveWalk('08:45')])
+  const unexpected = async () => assert.fail('保存や却下を行ってはいけない')
+  for (const phrase of ['確定しないで', '確定して、でも9時に変更', '確定して？', 'はい、でも10時にして']) {
+    tasks.input.value = phrase
+    await tasks.respond(day, id, unexpected)
+  }
+  tasks.input.value = '確定してください'
+  await tasks.respond(day, old, unexpected)
+  tasks.needsReply.value = true
+  await tasks.respond(day, id, unexpected)
+  assert.equal(tasks.draft.value.id, id)
+  assert.deepEqual(tasks.confirmed.value, initial)
+})

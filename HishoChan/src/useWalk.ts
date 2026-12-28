@@ -1,4 +1,5 @@
 import { readonly, ref } from 'vue'
+import { classifyReply } from './replies.ts'
 import type { Rule } from './scheduleTime'
 
 export interface TaskFields {
@@ -88,19 +89,19 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
   async function respond(today: string, presentedId: number | undefined,
     decide: (id: number, approved: boolean) => Promise<void>) {
     if (thinking.value || saving.value || uncertain.value) return
-    const text = input.value.trim().replace(/[。！!]+$/, '').replace(/[、,\s]/g, '')
+    const answer = classifyReply(input.value)
     const id = draft.value?.id
     if (presentedId !== undefined && presentedId !== id) return
-    if (/^(はい|うん|確定|それでお願い(?:します)?|うんそれでお願い|この案で確定)$/.test(text)) {
+    if (answer === 'accept') {
       input.value = ''
       if (id && presentedId === id && !needsReply.value && !reply.value && !error.value)
         await decide(id, true)
       else if (!id && !needsReply.value) reply.value = '予定の内容を教えてください。'
-    } else if (/^(いいえ|やめて|却下|取り消し|キャンセル)$/.test(text)) {
+    } else if (answer === 'reject') {
       input.value = ''
       if (id && presentedId === id) await decide(id, false)
       else if (!id) clearConversation()
-    } else if (/^(もう一度|たぶん|もう一回)$/.test(text)) {
+    } else if (answer === 'repeat') {
       input.value = ''
     } else {
       await ask(today)

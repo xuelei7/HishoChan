@@ -224,3 +224,89 @@ test('句点のない認識結果でも通知と次の用事を区切り、発�
   assert.equal(speech.mode.value, 'idle')
   assert.equal(sent.length, 1)
 })
+
+test('時刻が競合する候補・低い信頼度・同意と訂正の混同では入力を残す', async t => {
+  for (const [top, score, alternative, second] of [
+    ['明日８ 時に散歩', 0.85, '明日9時に散歩', 0.8],
+    ['はい', 0.95, 'はい、でも9時に変更', 0.5],
+    ['はい', 0.92, 'いいえ', 0.82],
+    ['散歩', 0.4],
+  ]) {
+    const { speech, microphones, input, sent, lines } = fixture(t, null, prompt)
+    speech.start()
+    lines[0].onend()
+    const mic = microphones[0]
+    assert.equal(mic.maxAlternatives, 3)
+    const options = [{ transcript: top, confidence: score }]
+    if (alternative) options.push({ transcript: alternative, confidence: second })
+    mic.onresult({ results: [Object.assign(options, { isFinal: true })] })
+    await mic.onend()
+    assert.deepEqual(sent, [])
+    assert.match(speech.notice.value, /確認/)
+    assert.equal(input.value, top.replace('８ 時', '8時'))
+    assert.equal(speech.active.value, false)
+  }
+})
+
+test('分割された最終結果をつなぎ、表記だけ異なる候補や途中の低信頼度で止めない', async t => {
+  const { speech, microphones, sent } = fixture(t)
+  speech.start()
+  const mic = microphones[0]
+  mic.onresult({ results: [Object.assign([{ transcript: '明日', confidence: 0.2 }], { isFinal: false })] })
+  const final = (...words) => Object.assign(words.map(transcript => ({ transcript })), { isFinal: true })
+  mic.onresult({ results: [final('明日午後 ３ 時', '明日午後3時'), final(' １５ 分に面接')] })
+  await mic.onend()
+  assert.deepEqual(sent, [['明日午後3時15分に面接', undefined]])
+})
+
+test('画面に出ている案は音声で確定でき、保存結果が返るまで再び聞き取らない', async t => {
+  for (const mode of ['復唱後', '消音中', '復唱を中断']) {
+    const writes = []
+    const tasks = useTasks([], {
+      async list() { return [] },
+      prepare: changes => async () => { writes.push(changes) },
+    })
+    const change = { action: 'create', fields: { title: '読書', planned_on: '2026-12-29', start_time: '09:00' } }
+    tasks.propose([change], '明日9時に読書。確定しますか？')
+    const { browser, lines, microphones } = fixture(t)
+    const speech = useSpeech(tasks.input, ref(mode === '消音中'), () => ({
+      text: tasks.draft.value?.message ?? tasks.reply.value,
+      question: !!tasks.draft.value, draftId: tasks.draft.value?.id,
+    }), id => tasks.respond('2026-12-28', id, async (target, yes) => {
+      assert.equal(yes, true)
+      await tasks.accept(target)
+    }), browser)
+    t.after(() => speech.end())
+    speech.start()
+    if (mode === '復唱後') lines[0].onend()
+    if (mode === '復唱を中断') speech.stopReading()
+    const mic = microphones[0]
+    mic.hear('確定して', false)
+    assert.equal(writes.length, 0)
+    const candidates = ['確定して。', 'かくていして'].map(transcript => ({ transcript, confidence: 0.9 }))
+    mic.onresult({ results: [Object.assign(candidates, { isFinal: true })] })
+    await mic.onend()
+    await mic.onend()
+    assert.deepEqual(writes, [[change]], mode)
+    assert.equal(tasks.draft.value, null)
+    assert.match(tasks.reply.value, /保存しました/)
+    assert.equal(microphones.length, 1)
+    if (mode !== '消音中') {
+      assert.match(lines.at(-1).text, /保存しました/)
+      lines.at(-1).onend()
+    }
+    assert.equal(speech.mode.value, 'idle')
+  }
+})
+
+test('消音での再開直後、確定と相づちが混在する認識候補は送信しない', async t => {
+  const { speech, input, microphones, sent, muted } = fixture(t, null, prompt)
+  muted.value = true
+  speech.start()
+  const candidates = ['確定して', 'はい'].map(transcript => ({ transcript, confidence: 0.9 }))
+  microphones[0].onresult({ results: [Object.assign(candidates, { isFinal: true })] })
+  await microphones[0].onend()
+  assert.deepEqual(sent, [])
+  assert.equal(input.value, '確定して')
+  assert.match(speech.notice.value, /確認/)
+})

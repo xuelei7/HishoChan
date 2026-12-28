@@ -5,28 +5,72 @@ from datetime import date, datetime, timedelta, timezone
 
 JST = timezone(timedelta(hours=9))
 DAY = re.compile(r"今日|明後日|あさって|明日|(?:\d{4}年)?\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2}")
-CLOCK = re.compile(r"(午前|午後|朝|夕方|夜)?(\d{1,2})(?:時(?!間)(半|\d{1,2}分)?|[:：](\d{2}))")
+CLOCK = re.compile(r"(?<!\d)(午前|午後|朝|夕方|夜)?(\d{1,2})(?:時(?!間)(半|\d{1,2}分)?|:(\d{2})(?!\d))")
 BEFORE = re.compile(r"(\d+)(分|時間)前")
 DURATION = re.compile(r"(\d+)(時間|分)(?!前|後)")
 NOTICE = re.compile(r"通知|教えて|知らせ|リマインド")
 DELETED = re.compile(r"削除|消して|取り消して|キャンセルして")
 COMPLETED = re.compile(r"終わった|終えた|完了|済ませた|済んだ")
 UPDATED = re.compile(r"変更|修正|ずらして|動かして|早めて|遅らせて|にして|やっぱり")
+NUMERALS = str.maketrans("〇零一二三四五六七八九", "00123456789")
+WIDTH = str.maketrans("０１２３４５６７８９：，", "0123456789:,")
+PERIOD = r"午前|午後|朝|夕方|夜"
+SCHEDULE = re.compile(
+    rf"(?:{DAY.pattern})?の?(?:(?:予定|スケジュール)(?:は|を?教えて|を確認|を見せて)?(?:ください)?"
+    r"|おはよう(?:ございます)?)[。！!？?]*"
+)
+CORRECTION = re.compile(
+    rf"(?:うん|はい)?[、, ]*(?:でも|やっぱり)?[、, ]*(?:{DAY.pattern}の?)?"
+    rf"(?:(?P<title>.+?)[はを])?(?P<time>{CLOCK.pattern})に(?:変更|修正|して)(?:して)?(?:ください)?[。！!]*"
+)
 
 
 class Ask(Exception):
     pass
 
 
+def numeral(match):
+    value = match[0].translate(NUMERALS)
+    if "十" not in value:
+        return value
+    if not re.fullmatch(r"[1-9]?十[1-9]?", value):
+        raise Ask("日時を数字で教えてください。")
+    tens, units = value.split("十")
+    return (tens or "1") + (units or "0")
+
+
+def combined_minutes(match):
+    minutes = int(match[2] or 30)
+    if minutes >= 60:
+        raise Ask("所要時間や通知の間隔を分単位で教えてください。")
+    return f"{int(match[1]) * 60 + minutes}分"
+
+
+def normalize(text):
+    """件名の英単語間の空白などは残し、音声・文字に共通する日時の表記をそろえる。"""
+    text = text.strip().translate(WIDTH)
+    text = re.sub(r"あした|きょう(?=の|は|中|[ 、,]|午|朝|夜|\d)|正午", lambda m: {
+        "あした": "明日", "きょう": "今日", "正午": "12時"
+    }[m[0]], text)
+    text = re.sub(r"(?<=[\d〇零一二三四五六七八九十:])[ \t]+(?=[年月日時分:\d])", "", text)
+    text = re.sub(r"[〇零一二三四五六七八九十]+(?=年|月\d|月[〇零一二三四五六七八九十]|日|時|分)", numeral, text)
+    text = re.sub(rf"({PERIOD}|時|分|時間)[ \t]+(?=\d|半|前|後)", r"\1", text)
+    text = re.sub(rf"({DAY.pattern})[ \t、,。]*(?:の)?[ \t]*(?={PERIOD}|\d+(?:時|:))", r"\1", text)
+    text = re.sub(r"(\d+)時間(?:半|(\d+)分)", combined_minutes, text)
+    return text
+
+
 def split(text):
-    if re.search(r"しない|しなくて|やめて|せず|しません|要らない|不要|じゃない|全部削除|すべて削除|消さない|してない|していない|なかった", text):
+    if re.search(r"しない|しなく|したくない|やめて|せず|しません|要らない|不要|じゃない|ではない|全部削除|すべて削除"
+                 r"|消さない|してない|していない|なかった|してません|していません|未完了|終わっていない|終わってない", text):
         raise Ask("変更したい予定と内容を一つずつ教えてください。")
     if re.search(r"来週|再来|来月|[月火水木金土日]曜|毎日|毎週|昨日|\d+日後|\d+分後|\d+時間後|\d+/\d+", text):
         raise Ask("日付を「明日」や「1月5日」のように、時刻は「10時」のように指定してください。")
     if re.search(r"中に(提出|完了|終)|までにしたい", text):
         raise Ask("期限ですか、それとも希望の時間帯ですか？ 日付と時刻も教えてください。")
     parts = []
-    for part in re.split(r"[。！!\n]+|[、,，]\s*(?:あと[、,]?)?(?=(?:今日|明日|朝|午前|午後|夜|\d+時))|それから|そして", text):
+    separator = rf"[。！!\n]+|[、,]\s*(?:あと[、,]?)?(?={DAY.pattern}|{PERIOD}|\d+(?:時(?!間)|:))|それから|そして"
+    for part in re.split(separator, text):
         part = part.strip()
         if not part:
             continue
@@ -88,6 +132,10 @@ def minutes(match):
 
 def extract_times(text, day):
     times = list(CLOCK.finditer(text))
+    if re.search(r"\d{3,}時(?!間)|時\d{3,}分|時\d{1,2}(?![\d分])|\d{3,}:|\d+:(?!\d{2}(?!\d))|\d+時半\d+分", text):
+        raise Ask("開始時刻を「10時30分」のように指定してください。")
+    if len(BEFORE.findall(text)) > 1 or re.search(r"時\d+分前", text):
+        raise Ask("開始時刻と通知の間隔を「10時に面接。15分前に通知」のように教えてください。")
     before = BEFORE.search(text)
     notice = NOTICE.search(text)
     rule = None

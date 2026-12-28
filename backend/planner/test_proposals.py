@@ -44,7 +44,7 @@ class ProposalTests(TestCase):
         for _ in range(2):
             result = self.client.post("/api/v1/task-changes/", payload, content_type="application/json")
             self.assertEqual(result.status_code, 200)
-        self.assertEqual(self.chat.call_count, 2)
+        self.assertEqual(self.chat.call_count, 1)  # 定型の訂正と承認はモデルを再度呼ばない
         self.assertEqual(Task.objects.count(), 2)
         self.assertEqual(Reminder.objects.get().lead_min, 15)
 
@@ -71,9 +71,10 @@ class ProposalTests(TestCase):
         draft = self.ask("朝のほう", ("update", "朝の散歩"), context=context).json()["changes"]
         self.assertEqual(draft, [{"action": "update", "task_id": morning.pk, "version": 1,
                                   "revision": None, "fields": {"start_time": "08:30"}}])
-        self.ask("散歩を9時に変更", ("update", "散歩"), draft=draft)
+        self.ask("散歩の開始を9時にずらして", ("update", "散歩"), draft=draft)
         request = json.loads(self.chat.call_args.args[0].data)
         prompt = request["messages"][-1]["content"]
+        self.assertIn("未確定", prompt)
         for private in ("task_id", "operation_id", "version", "revision", "秘密の予定", "17:00"):
             self.assertNotIn(private, prompt)
         Task.objects.filter(pk=morning.pk).update(version=2)
@@ -127,3 +128,68 @@ class ProposalTests(TestCase):
         self.assertEqual(result.json()["code"], "ai_unavailable")
         self.assertNotIn("秘密の入力", str(logs.output) + str(result.json()))
         self.assertFalse(Task.objects.exists())
+
+    def test_normalized_dates_and_times(self):
+        for text, start, day in [
+            ("あした 午後 ３ 時 １５ 分に買い物", "15:15", "2026-12-29"),
+            ("一月五日の午前十二時半に買い物", "00:30", "2027-01-05"),
+            ("明日、正午に買い物", "12:00", "2026-12-29"),
+            ("今日１８ ： ４５に買い物", "18:45", "2026-12-28"),
+        ]:
+            with self.subTest(text=text):
+                change = self.ask(text, ("create", "買い物")).json()["changes"][0]
+                self.assertEqual(change["fields"], {"title": "買い物", "planned_on": day, "start_time": start})
+        for text in ("二月三十日に買い物", "明日二十五時に買い物", "今日123時に買い物",
+                     "明日9:5に買い物", "明日8時に買い物を1時間90分", "今日10時30分前に買い物"):
+            self.assertEqual(self.ask(text, ("create", "買い物")).json()["kind"], "question")
+
+    def test_duration_and_shared_date(self):
+        result = self.ask("明日9時から読書を一時間半、午後２時に掃除。1時間15分前に教えて",
+                          ("create", "読書"), ("create", "掃除")).json()
+        first, second = result["changes"]
+        self.assertEqual(first["fields"]["duration_min"], 90)
+        self.assertEqual(second["fields"]["planned_on"], "2026-12-29")
+        self.assertNotIn("duration_min", second["fields"])
+        self.assertEqual(second["reminder"], {"mode": "before", "lead_min": 75})
+        result = self.ask("今日9時に掃除、明日10時に読書、11時に洗濯",
+                          ("create", "掃除"), ("create", "読書"), ("create", "洗濯")).json()
+        self.assertEqual(result["kind"], "question")
+
+    def test_followup_distinguishes_original_start_from_replacement(self):
+        morning, evening = [Task.objects.create(owner_id=1, title="散歩", planned_on=TODAY, start_time=t)
+                            for t in ("08:00", "17:00")]
+        context = json.dumps({"day": TODAY.isoformat(), "text": "散歩を六時半に変更"})
+        for reply in ("夕方の方です。", "午後五時のほう", "１７：００の方でお願いします"):
+            result = self.ask(reply, ("update", "散歩"), context=context).json()
+            change, = result["changes"]
+            self.assertEqual(change["task_id"], evening.pk)
+            self.assertEqual(change["fields"], {"start_time": "06:30"})
+        self.assertEqual(self.ask("午前九時の方", ("update", "散歩"), context=context).json()["kind"], "question")
+        self.assertEqual(self.ask("朝", context="{").status_code, 422)
+        delete = self.ask("夕方五時の散歩を削除して", ("delete", "散歩")).json()
+        self.assertEqual(delete["changes"][0]["task_id"], evening.pk)
+        self.assertEqual(self.ask("9時の散歩は完了", ("complete", "散歩")).json()["kind"], "question")
+        self.assertEqual(self.ask("散歩を削除したくない").json()["kind"], "question")
+
+    def test_time_only_correction_requires_one_draft(self):
+        pair = self.ask(EXAMPLE, ("create", "面接"), ("create", "犬の散歩")).json()["changes"]
+        self.chat.reset_mock()
+        text = "うん、でも午後二時半に変更"
+        self.assertEqual(self.ask(text, draft=pair).json()["kind"], "question")
+        result = self.ask(text, draft=pair[:1]).json()
+        self.assertIn("14:15", result["message"])
+        self.assertEqual(result["changes"][0]["fields"]["start_time"], "14:30")
+        notice = {"action": "create", "fields": {"planned_on": "2026-12-29", "title": "面接"},
+                  "reminder": {"mode": "absolute", "notify_at": "2026-12-29T01:00:00Z"}}
+        self.assertEqual(self.ask(text, draft=[notice]).json()["kind"], "question")
+        self.chat.assert_not_called()
+        self.assertFalse(Task.objects.exists())
+
+    def test_schedule_uses_stored_notification_without_model(self):
+        task = Task.objects.create(owner_id=1, title="面接", planned_on=TODAY, start_time="00:05")
+        Reminder.objects.create(task=task, mode="before", lead_min=15)
+        result = self.ask("今日の予定を教えてください").json()
+        self.assertIn("通知 12/27 23:50", result["message"])
+        Reminder.objects.update(state="off")
+        self.assertNotIn("通知", self.ask("今日の予定は？").json()["message"])
+        self.chat.assert_not_called()

@@ -1,15 +1,25 @@
 import { ref, type Ref } from 'vue'
+import { classifyReply, isExplicitConfirmation } from './replies.ts'
+
+interface Alternative {
+  transcript: string
+  confidence?: number
+}
+interface Result extends ArrayLike<Alternative> {
+  isFinal: boolean
+}
 
 // Web Speech API の認識側にはブラウザごとに異なる接頭辞がある。
 interface Recognition {
   lang: string
   continuous: boolean
   interimResults: boolean
+  maxAlternatives: number
   start(): void
   abort(): void
   onstart: () => void
   onspeechstart: () => void
-  onresult: (event: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void
+  onresult: (event: { results: ArrayLike<Result> }) => void
   onerror: (event: { error: string }) => void
   onend: () => void
 }
@@ -37,8 +47,32 @@ export function spokenText(text: string) {
 // 句点のない認識結果でも、通知の依頼が終わって次の用事が始まる箇所を区切る。
 function transcript(text: string) {
   return text.trim()
-    .replace(/(\d)\s+(?=時|分|月|日)/g, '$1')
-    .replace(/(教えて|知らせて|通知して|お願い)\s*(?=今日|明日|朝|午前|午後|夕方|夜|\d+時)/g, '$1。')
+    .replace(/[０-９：]/g, c => c.normalize('NFKC'))
+    .replace(/([\d:])\s+(?=時|分|月|日|:|\d)/g, '$1')
+    .replace(/(午前|午後|朝|夕方|夜|時|分)\s+(?=\d|半|前)/g, '$1')
+    .replace(/(教えて|知らせて|通知して|お願い(?:します)?)\s*(?=今日|明日|あした|明後日|朝|午前|午後|夕方|夜|\d+(?:時|:))/g, '$1。')
+}
+
+function timeWords(text: string) {
+  return text.match(/今日|明後日|明日|あした|あさって|午前|午後|正午|朝|夕方|夜|[\d〇零一二三四五六七八九十]+|半|前|後/g)?.join('/') ?? ''
+}
+
+// 第2候補を勝手に採用せず、解釈が変わり得るときは入力欄で確認してもらう。
+function needsReview(results: Result[], text: string, explicitOnly: boolean) {
+  const reply = classifyReply(text)
+  return results.some((result, index) => {
+    const score = result[0].confidence
+    // 信頼度を提供しない認識器では 0 や undefined になる。
+    if (score && score < 0.6) return true
+    return Array.from(result).slice(1).some(other => {
+      const candidate = transcript(results.map((part, i) =>
+        (i === index ? other : part[0]).transcript).join(''))
+      if (classifyReply(candidate) !== reply) return true
+      if (explicitOnly && isExplicitConfirmation(text) !== isExplicitConfirmation(candidate)) return true
+      const close = !score || !other.confidence || score - other.confidence <= 0.15
+      return close && timeWords(candidate) !== timeWords(text)
+    })
+  })
 }
 
 const errors: Record<string, string> = {
@@ -85,7 +119,7 @@ export function useSpeech(input: Ref<string>, muted: Ref<boolean>, current: () =
     }
   }
 
-  function listen(draftId?: number) {
+  function listen(draftId?: number, explicitOnly = false) {
     if (!Recognizer) return end('このブラウザでは音声入力を使えません。文字で入力できます。')
     mode.value = 'listening'
     notice.value = ''
@@ -107,7 +141,9 @@ export function useSpeech(input: Ref<string>, muted: Ref<boolean>, current: () =
         recognizer.lang = 'ja-JP'
         recognizer.continuous = false
         recognizer.interimResults = true
+        recognizer.maxAlternatives = 3
         let complete = false
+        let review = false
         let heard = false
         recognizer.onstart = () => { if (mic === recognizer) arm() }
         recognizer.onspeechstart = () => {
@@ -122,6 +158,7 @@ export function useSpeech(input: Ref<string>, muted: Ref<boolean>, current: () =
           const results = Array.from(event.results)
           input.value = transcript(results.map(result => result[0].transcript).join(''))
           complete = results.length > 0 && results.every(result => result.isFinal)
+          review = complete && needsReview(results, input.value, explicitOnly)
         }
         recognizer.onerror = event => {
           if (mic !== recognizer || event.error === 'no-speech' && !heard) return
@@ -142,9 +179,12 @@ export function useSpeech(input: Ref<string>, muted: Ref<boolean>, current: () =
             input.value = ''
             return end()
           }
+          if (review) return end('聞き取りがあいまいです。入力欄を確認してから送信してください。')
           mode.value = 'processing'
           try {
-            await submit(draftId)
+            // 読み上げなしで再開した直後は短い相づちだけで保存しない。
+            const presented = !explicitOnly || isExplicitConfirmation(input.value)
+            await submit(presented ? draftId : undefined)
             if (session === generation) speak(current())
           } catch {
             if (session === generation) end('処理できませんでした。入力と予定を確認してください。')
@@ -160,7 +200,7 @@ export function useSpeech(input: Ref<string>, muted: Ref<boolean>, current: () =
 
   function speak(turn: Turn, resuming = false) {
     if (!speaker || !Utterance || muted.value) {
-      if (active.value && turn.question) listen(resuming ? undefined : turn.draftId)
+      if (active.value && turn.question) listen(turn.draftId, resuming)
       else end()
       return
     }
@@ -200,12 +240,12 @@ export function useSpeech(input: Ref<string>, muted: Ref<boolean>, current: () =
 
   function stopReading() {
     if (mode.value !== 'speaking') return
-    const resume = active.value && current().question
+    const turn = current()
+    const resume = active.value && turn.question
     end()
     if (resume) {
       active.value = true
-      // 復唱を中断した場合、直後の短い相づちでは未確認の案を承認しない。
-      listen()
+      listen(turn.draftId, true)
     }
   }
 

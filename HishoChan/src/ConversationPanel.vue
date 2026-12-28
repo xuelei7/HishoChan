@@ -34,6 +34,8 @@ const { draft, input, reply, thinking, needsReply, failed, clearConversation, ca
 const reviewing = computed(() => !!draft.value?.message)
 const blocked = computed(() => needsReply.value || !!input.value.trim())
 const correction = computed(() => props.proposed === nextTime ? '08:45' : nextTime)
+const awaitingConfirmation = computed(() => !!draft.value && !needsReply.value && !reply.value
+  && !failed.value && !props.tasks.error.value && !props.tasks.loadError.value)
 
 // 会話欄と読み上げは同じ返答を使う。
 const bubble = computed(() => {
@@ -62,10 +64,10 @@ const syncError = ref<'load' | 'save' | null>(null)
 const speech = useSpeech(input, muted, () => {
   const { plan, title, detail } = bubble.value
   const error = props.tasks.loadError.value || props.tasks.error.value
-  const question = !error && !failed.value && (needsReply.value || (!!draft.value && !reply.value))
+  const question = !error && !failed.value && (needsReply.value || awaitingConfirmation.value)
   return {
     text: error || [plan, title, detail].filter(Boolean).join(' '),
-    question, draftId: question && !needsReply.value ? props.draftId : undefined,
+    question, draftId: awaitingConfirmation.value ? props.draftId : undefined,
   }
 }, async id => {
   await props.submit(id)
@@ -150,6 +152,10 @@ watch([() => props.draftId, reply, props.tasks.saving, props.tasks.loading], () 
       </div>
       <div role="status" class="voice-status" :class="{ listening: mode === 'listening' }">
         {{ status }}{{ muted && !syncing ? '・消音中' : '' }}<span v-if="notice">　{{ notice }}</span>
+        <span v-else-if="canListen && awaitingConfirmation && !syncing && !input.trim()">
+          <template v-if="mode === 'listening'">　「確定して」で保存できます。</template>
+          <template v-else-if="mode === 'idle'">　マイク開始後に「確定して」と話せます。</template>
+        </span>
       </div>
       <div class="voice-help" id="mic-help">
         <template v-if="!canListen">このブラウザでは音声入力を使えません。文字で入力できます。</template>
