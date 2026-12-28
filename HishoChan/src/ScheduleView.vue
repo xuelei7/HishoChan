@@ -7,11 +7,12 @@ import TaskList from './TaskList.vue'
 const props = defineProps<{
   confirmed: readonly Task[]
   draft: Draft | null
+  loading: boolean
   today: string
   time: string
 }>()
 defineEmits<{ edit: [day: string, task?: Task]; toggle: [task: Task]; home: [] }>()
-const day = ref(props.today)
+const day = defineModel<string>('day', { required: true })
 const filter = ref<Filter>('all')
 const filters = { all: '全件', open: '未完了', done: '完了' }
 const list = ref<HTMLElement>()
@@ -40,7 +41,7 @@ watch([day, filter], () => { if (list.value) list.value.scrollTop = 0 })
   <main class="planner">
     <div class="planner-head">
       <h2 class="list-heading" tabindex="-1">{{ dayLabel }}の予定</h2>
-      <button class="add" @click="$emit('edit', day)">＋ 用事を追加</button>
+      <button class="add" :disabled="loading" @click="$emit('edit', day)">＋ 用事を追加</button>
     </div>
     <div class="toolbar">
       <div class="dates">
@@ -58,7 +59,7 @@ watch([day, filter], () => { if (list.value) list.value.scrollTop = 0 })
       ホームに未確定の案があります。ここには確定済みの予定を表示しています。
       <button @click="$emit('home')">案を確認</button>
     </div>
-    <section ref="list" class="day-list" aria-label="選択日の予定">
+    <section :inert="loading" ref="list" class="day-list" aria-label="選択日の予定">
       <TaskList v-if="timed.length" :rows="timed" :labels :locked detailed
         @edit="$emit('edit', day, $event)" @toggle="$emit('toggle', $event)" />
       <template v-if="untimed.length">
@@ -66,7 +67,7 @@ watch([day, filter], () => { if (list.value) list.value.scrollTop = 0 })
         <TaskList :rows="untimed" :labels :locked detailed
           @edit="$emit('edit', day, $event)" @toggle="$emit('toggle', $event)" />
       </template>
-      <p class="empty" v-if="!visible.length">
+      <p class="empty" v-if="!loading && !visible.length">
         {{ agenda.count ? 'この条件に合う予定はありません。' : 'この日の予定はまだありません。' }}
       </p>
     </section>

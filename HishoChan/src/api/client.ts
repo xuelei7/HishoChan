@@ -1,0 +1,143 @@
+import type { Task, Change } from '../useWalk'
+
+type Rule = { mode: 'absolute'; notify_at: string } | { mode: 'start' } | { mode: 'before'; lead_min: number }
+interface ApiTask {
+  task_id: number
+  version: number
+  status: Task['status']
+  fields: Pick<Task, 'title' | 'planned_on' | 'start_time' | 'duration_min' | 'deadline_at'>
+  reminder: null | {
+    revision: number
+    state: 'off' | 'ready' | 'pending' | 'error'
+    resume_on_reopen: boolean
+    rule: Rule
+  }
+}
+
+const icons: Record<string, Task['icon']> = {
+  'きなこちゃんの散歩': 'paw', 'アプリ開発': 'code', 'オンライン面接': 'video', '洗濯': 'laundry'
+}
+const pendingKey = 'hishochan.pending'
+const utc = (value: string) => new Date(value).toISOString().replace(/\.000Z$/, 'Z')
+
+function noticeTime(item: ApiTask) {
+  const reminder = item.reminder
+  if (!reminder || (reminder.state === 'off' && !reminder.resume_on_reopen)) return null
+  const { rule } = reminder
+  if (rule.mode === 'absolute') {
+    return new Date(Date.parse(rule.notify_at) + 9 * 3600000).toISOString().slice(11, 16)
+  }
+  const { start_time, planned_on } = item.fields
+  if (!start_time || rule.mode === 'start') return start_time
+  return new Date(Date.parse(planned_on + 'T' + start_time + 'Z') - rule.lead_min * 60000)
+    .toISOString().slice(11, 16)
+}
+
+export function decodeTask(item: ApiTask): Task {
+  const { task_id, version, status, fields, reminder } = item
+  if (!Number.isSafeInteger(task_id) || task_id < 1 || !Number.isInteger(version) || version < 1 ||
+      !['open', 'done'].includes(status) || typeof fields.title !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(fields.planned_on) ||
+      (fields.start_time !== null && !/^\d\d:\d\d$/.test(fields.start_time)) ||
+      (reminder !== null && !Number.isInteger(reminder.revision))) {
+    throw new Error('予定データを確認できません。')
+  }
+  return {
+    ...fields, task_id, version, status, revision: reminder?.revision ?? null,
+    notice_time: noticeTime(item), icon: Object.hasOwn(icons, fields.title) ? icons[fields.title] : undefined,
+  }
+}
+
+export function encodeChange(change: Change, tasks: readonly Task[]) {
+  const task = change.action === 'create' ? undefined : tasks.find(t => t.task_id === change.task_id)
+  if (change.action !== 'create' && !task?.version) throw new Error('最新の予定を取得してください。')
+  const target = task ? { task_id: task.task_id, version: task.version, revision: task.revision } : {}
+  const entry = { action: change.action, ...target }
+  if (!('fields' in change)) return entry
+  const { icon, notice_time, ...fields } = change.fields
+  if (fields.deadline_at) fields.deadline_at = utc(fields.deadline_at)
+  const day = fields.planned_on ?? task?.planned_on
+  const changed = notice_time !== undefined &&
+    (notice_time !== (task?.notice_time ?? null) || (notice_time && task?.planned_on !== day))
+  const reminder = !changed ? undefined : notice_time
+    ? { mode: 'absolute', notify_at: utc(day + 'T' + notice_time + '+09:00') } : null
+  return { ...entry, fields, reminder }
+}
+
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function request(path: string, body?: string) {
+  const token = document.cookie.split('; ').find(c => c.startsWith('csrftoken='))?.slice('csrftoken='.length)
+  const response = await fetch('/api/v1/' + path, {
+    method: body ? 'POST' : 'GET', body, cache: 'no-store',
+    headers: body ? { 'Content-Type': 'application/json', 'X-CSRFToken': token ?? '' } : {},
+    signal: AbortSignal.timeout(10000),
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new ApiError(data?.message || '通信に失敗しました。', response.status)
+  }
+  return data
+}
+
+export async function list(day: string): Promise<Task[]> {
+  const data = await request('tasks/?date=' + encodeURIComponent(day))
+  if (!Array.isArray(data)) throw new Error('一覧を取得できません。')
+  return data.map(decodeTask)
+}
+
+export function pendingId() {
+  return sessionStorage.getItem(pendingKey)
+}
+
+function verifyReceipt(id: string, data: { operation_id: string; results: unknown[] }, count?: number) {
+  if (data?.operation_id !== id || !Array.isArray(data.results) || !data.results.length ||
+    (count !== undefined && data.results.length !== count) ||
+    !data.results.every(item => item && typeof item === 'object' && 'task_id' in item &&
+      Number.isSafeInteger(item.task_id) && 'version' in item && Number.isInteger(item.version))) {
+    throw new Error('保存結果を確認できません。')
+  }
+  if (pendingId() === id) sessionStorage.removeItem(pendingKey)
+}
+
+// 再読み込み後は操作IDだけが残る。変更内容を復元・再送しない。
+export async function recover() {
+  const id = pendingId()
+  if (id) verifyReceipt(id, await request('operations/' + encodeURIComponent(id) + '/'))
+}
+
+export function prepare(changes: readonly Change[], tasks: readonly Task[]) {
+  const operation_id = crypto.randomUUID()
+  const body = JSON.stringify({ operation_id, confirmed: true, changes: changes.map(c => encodeChange(c, tasks)) })
+  async function send() {
+    try {
+      verifyReceipt(operation_id, await request('task-changes/', body), changes.length)
+    } catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        sessionStorage.removeItem(pendingKey)
+      }
+      throw error
+    }
+  }
+  return async () => {
+    sessionStorage.setItem(pendingKey, operation_id)
+    try {
+      await send()
+    } catch (error) {
+      if (pendingId() !== operation_id) throw error
+      try {
+        await recover()
+      } catch (lookupError) {
+        if (!(lookupError instanceof ApiError) || lookupError.status !== 404) throw lookupError
+        await send()
+      }
+    }
+  }
+}

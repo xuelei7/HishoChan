@@ -195,3 +195,114 @@ test('日付は日本時間で切り替え、月末・年始をまたいで前�
   assert.equal(shiftDate('2027-01-01', -1), '2026-12-31')
   assert.equal(shiftDate('2028-02-28', 1), '2028-02-29')
 })
+
+const stored = { ...initial[0], version: 1, revision: null }
+const updated = { ...stored, version: 2, start_time: '08:30' }
+
+test('APIへの送信は承認時だけ。送信中と確定後の二重操作でも予定を維持する', async () => {
+  const pending = Promise.withResolvers()
+  const requests = []
+  const tasks = useTasks([stored], {
+    list: async () => requests.length ? [updated] : [stored],
+    prepare(changes) {
+      requests.push(changes)
+      return () => pending.promise
+    }
+  })
+  await tasks.load([day])
+  tasks.reject(tasks.propose([moveWalk('08:45')]))
+  assert.equal(requests.length, 0)
+  const id = tasks.propose([moveWalk('08:30')])
+  const saving = tasks.accept(id)
+  assert.equal(await tasks.accept(id), false)
+  assert.equal(tasks.reject(id), false)
+  assert.equal(tasks.draft.value.id, id)
+  assert.deepEqual(tasks.confirmed.value, [stored])
+  pending.resolve()
+  assert.equal(await saving, true)
+  assert.equal(await tasks.accept(id), false)
+  assert.equal(tasks.draft.value, null)
+  assert.deepEqual(tasks.confirmed.value, [updated])
+  assert.deepEqual(requests, [[moveWalk('08:30')]])
+})
+
+test('日付の重複を除き、遅れて届いた古い一覧を適用しない', async () => {
+  const pending = Promise.withResolvers()
+  const dates = []
+  const tasks = useTasks([], {
+    list(date) {
+      dates.push(date)
+      return dates.length === 1 ? pending.promise : date === day ? [updated] : []
+    }
+  })
+  const previous = tasks.load([day, day])
+  await tasks.load([day, tomorrow])
+  pending.resolve([stored])
+  assert.equal(await previous, false)
+  assert.deepEqual(dates, [day, day, tomorrow])
+  assert.deepEqual(tasks.confirmed.value, [updated])
+})
+
+test('競合時に最新一覧を読み直しても提案元の版と未保存の案を保持する', async () => {
+  const versions = []
+  const tasks = useTasks([stored], {
+    list: async () => [updated],
+    prepare(_, base) {
+      versions.push(base[0].version)
+      return async () => { throw Object.assign(new Error('競合'), { status: 409 }) }
+    },
+    pendingId: () => null
+  })
+  const id = tasks.propose([moveWalk('08:45')])
+  await tasks.load([day])
+  assert.equal(await tasks.accept(id), false)
+  assert.deepEqual(versions, [1])
+  assert.equal(tasks.conflict.value, true)
+  assert.equal(tasks.draft.value.id, id)
+  tasks.reject(id)
+  assert.deepEqual(tasks.confirmed.value, [updated])
+})
+
+test('通信断の間は新しい操作を止め、同じ要求で再試行する', async () => {
+  let attempts = 0
+  let prepared = 0
+  const tasks = useTasks([], {
+    list: async () => attempts > 1 ? [updated] : [stored],
+    prepare() {
+      prepared++
+      return async () => { if (++attempts === 1) throw new Error() }
+    },
+    pendingId: () => 'pending'
+  })
+  await tasks.load([day])
+  const id = tasks.propose([moveWalk('08:30')])
+  assert.equal(await tasks.accept(id), false)
+  assert.equal(tasks.uncertain.value, true)
+  assert.equal(await tasks.save(addLaundry()), false)
+  assert.equal(tasks.reject(id), false)
+  assert.equal(await tasks.retry(), true)
+  assert.equal(prepared, 1)
+  assert.equal(tasks.uncertain.value, false)
+  assert.equal(tasks.draft.value, null)
+  assert.deepEqual(tasks.confirmed.value, [updated])
+})
+
+test('保存成功後に一覧取得だけ失敗したら、変更を再送せず一覧だけ再取得する', async () => {
+  let reads = 0
+  let writes = 0
+  const tasks = useTasks([], {
+    list: async () => {
+      if (++reads === 2) throw new Error()
+      return writes ? [updated] : [stored]
+    },
+    prepare: () => async () => { writes++ }
+  })
+  await tasks.load([day])
+  assert.equal(await tasks.accept(tasks.propose([moveWalk('08:30')])), true)
+  assert.match(tasks.loadError.value, /保存済み/)
+  assert.equal(tasks.draft.value, null)
+  assert.equal(await tasks.retry(), false)
+  await tasks.load()
+  assert.equal(writes, 1)
+  assert.deepEqual(tasks.confirmed.value, [updated])
+})

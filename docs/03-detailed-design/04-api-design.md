@@ -1,6 +1,8 @@
 # 秘書ちゃん｜Phase 3.4 API設計
 
-**初稿 v0.1・レビュー用**　VueからDjangoに送る内容と、結果に応じた画面の動きを定める。現在のVue試作版に接続する前の設計案。全項目の型・必須条件は[OpenAPI仕様](04-openapi.yaml)にまとめた。
+**初稿 v0.1・レビュー用**　VueからDjangoに送る内容と、結果に応じた画面の動きを定める。全項目の型・必須条件は[OpenAPI仕様](04-openapi.yaml)にまとめた。
+
+Phase 4.4 では予定一覧、予定詳細、一括保存、操作結果照会の4本を実装した。認証導入まではローカルのデモ用利用者で動作する。一括保存は `create`、`update`、`complete`、`reopen`、`delete` に対応し、通知条件を保存する。通知配信や通知からの操作は今後実装する。
 
 **1件のタスクは1つの `task_id` で扱う。** 例えば、同名のタスクが朝と夕方にあって「朝のほうを8時半に」と頼まれたら、変更案には朝のIDだけを入れる。本人が却下した場合、サーバーに取り消しを送る必要はない。確定済みのタスクと通知はそのまま残る。
 
@@ -113,7 +115,7 @@ Djangoは変更点・理由・通知予定時刻を `message` に含める。Vue
   "completed_at": null,
   "reminder": {
     "revision": 2, "state": "ready", "rule": {"mode":"start","grace_min":10},
-    "snoozed_until": null, "next_due_at": "2026-12-28T23:30:00Z"
+    "snoozed_until": null, "next_due_at": "2026-12-28T23:30:00Z", "resume_on_reopen": false
   }
 }
 ```
@@ -127,6 +129,7 @@ Djangoは変更点・理由・通知予定時刻を `message` に含める。Vue
 | `create` | `fields.title` と `fields.planned_on` が必須。通知が必要なら `reminder` を指定 | 新しいIDを返す。時刻未定は同じIDのまま後で編集可能 |
 | `update` | 変更する `fields` または `reminder`、もしくは両方 | 変更したタスクの版を進める。通知に影響する場合は予約も更新 |
 | `complete` | 完了するタスク。通知からの操作なら `delivery_id` を付ける | 完了日時を記録し、待機分を取り消す |
+| `reopen` | 未完了に戻すタスク | 完了日時を消し、完了により停止した通知（`resume_on_reopen` が真）だけを再開する |
 | `delete` | 削除を再確認したタスク | 削除日時を記録し、一覧から除外。待機分を取り消す |
 | `snooze` | 未来の `until`。D03からなら `delivery_id` も指定 | 通知の版だけを進める。タスクの時刻・未完了状態を保つ |
 | `retry_reminder` | 通知条件が `error` のタスク | 同じ版のまま `pending` に戻す。タスクは再登録しない |

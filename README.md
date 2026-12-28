@@ -4,7 +4,7 @@
 
 現在の Vue 版では、ホームと予定タブで用事の追加・編集・完了・削除ができます。日付や完了状態で絞り込み、現在と次の予定を確認できます。散歩の時刻変更と洗濯の追加をまとめて提案し、承認してから反映する操作も試せます。
 
-Phase 4.3 で Django と SQLite の開発環境を追加しました。**画面と DB はまだ接続していないため、再読み込みで画面上の予定は初期状態に戻ります。** Vue との API 接続は Phase 4.4、音声・AI・実際の通知はそれ以降に実装します。
+Phase 4.4 で Vue と Django の予定 API を接続しました。**確定した予定は SQLite に保存され、再読み込みや再起動後も残ります。** 未確定の案は画面内だけに保持します。音声・AI・実際の通知は今後実装します。
 
 ## Docker で起動する
 
@@ -29,6 +29,8 @@ docker compose logs -f frontend
 ~~~
 
 Vite のログに `ready` が出たら [http://127.0.0.1:5173/](http://127.0.0.1:5173/) を開きます。ログ表示は Ctrl+C で抜けられます。コンテナはそのまま動きます。
+
+Vite は `/api/` へのリクエストを Django に転送します。前の版からコンテナを起動したまま更新した場合は、`docker compose restart backend` で新しいマイグレーションを適用してください。今日の予定が空なら、ホームの「練習用の4件を追加」で散歩の変更を試せます。「最新に更新」で保存済みの予定を読み直せます。
 
 - 初回はイメージと依存パッケージを取得するため、インターネット接続が必要です。
 - `HishoChan/src/` を編集すると、Vite が変更を検知してブラウザに反映します。ポート 5173 はこの PC のループバックアドレスに限定しています。
@@ -83,6 +85,6 @@ docker compose exec backend python manage.py migrate
 | [AIエージェント設計](docs/03-detailed-design/07-ai-agent-design.md) | 日本語からのタスク抽出、追加質問と訂正、承認の境界、[抽出結果のJSON Schema](docs/03-detailed-design/07-extraction.schema.json) |
 | [HishoChan/src/](HishoChan/src/) | Vue 3 と TypeScript のソースコード |
 | [HishoChan/tests/](HishoChan/tests/) | 予定変更の単体テスト |
-| [backend/planner/](backend/planner/) | Django のモデル、マイグレーション、接続確認、テスト |
+| [backend/planner/](backend/planner/) | Django のモデル、マイグレーション、予定 API、一括保存、テスト |
 | [compose.yaml](compose.yaml) | Vue・Django の起動設定と SQLite の保存先 |
 | [AGENTS.md](AGENTS.md) | Codex 向けの作業方針と検証手順 |

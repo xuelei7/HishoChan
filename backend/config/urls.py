@@ -1,5 +1,11 @@
 from django.urls import path
 
-from planner.views import health
+from planner import views
 
-urlpatterns = [path("health/", health, name="health")]
+urlpatterns = [
+    path("health/", views.health, name="health"),
+    path("api/v1/tasks/", views.tasks),
+    path("api/v1/tasks/<int:task_id>/", views.task_detail),
+    path("api/v1/task-changes/", views.task_changes),
+    path("api/v1/operations/<uuid:operation_id>/", views.operation),
+]

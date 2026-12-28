@@ -42,6 +42,7 @@ CREATE TABLE reminder (
     notify_at TEXT,
     grace_min INTEGER CHECK (grace_min > 0),
     snoozed_until TEXT,
+    resume_on_reopen INTEGER NOT NULL DEFAULT 0 CHECK (resume_on_reopen IN (0,1)),
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'ready', 'error', 'off')),
     CHECK ((mode = 'start' AND lead_min IS NULL AND notify_at IS NULL)
         OR (mode = 'before' AND lead_min IS NOT NULL AND notify_at IS NULL AND grace_min IS NULL)

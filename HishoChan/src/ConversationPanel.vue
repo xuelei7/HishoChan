@@ -12,12 +12,15 @@ const props = defineProps<{
   laundryTime: string
   canPropose: boolean
   summary: string
+  offline: boolean
+  empty: boolean
 }>()
 defineEmits<{
   propose: [time: string, includeLaundry: boolean]
   decide: [id: number, approved: boolean]
   reset: []
   add: []
+  examples: []
 }>()
 
 const nextTime = '08:30'
@@ -64,10 +67,11 @@ const correction = computed(() => props.proposed === nextTime ? '08:45' : nextTi
       </div>
     </template>
     <div v-else class="actions">
-      <button v-if="result === 'accepted'" @click="$emit('reset')">もう一度試す</button>
+      <button v-if="offline && result === 'accepted'" @click="$emit('reset')">もう一度試す</button>
       <button v-else-if="canPropose" @click="$emit('propose', nextTime, false)">散歩を{{ displayTime(nextTime) }}にして <span aria-hidden="true">→</span></button>
-      <button v-else-if="draftId !== undefined" @click="$emit('decide', draftId, false)">前日の案を取り消す</button>
+      <button v-else-if="draftId !== undefined" @click="$emit('decide', draftId, false)">案を取り消す</button>
       <button v-else @click="$emit('add')">用事を追加</button>
+      <button v-if="empty && !offline && !draftId" class="secondary" @click="$emit('examples')">練習用の4件を追加</button>
     </div>
   </section>
 </template>

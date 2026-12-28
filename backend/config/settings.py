@@ -25,3 +25,4 @@ DATABASES = {
 LANGUAGE_CODE = "ja"
 TIME_ZONE = "Asia/Tokyo"
 USE_TZ = True
+CSRF_FAILURE_VIEW = "planner.views.csrf_failure"

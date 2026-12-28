@@ -17,7 +17,7 @@
 
 ## 1. コンポーネントと状態の共有
 
-現在は [main.ts](../../HishoChan/src/main.ts) が [HomeView.vue](../../HishoChan/src/HomeView.vue) を直接起動し、親が [useWalk.ts](../../HishoChan/src/useWalk.ts) を一度呼び出す。初版では画面切り替えを担当する `App.vue` を加え、タブ移動で破棄したくない状態をここで一度だけ初期化する。
+現在は [main.ts](../../HishoChan/src/main.ts) が [App.vue](../../HishoChan/src/App.vue) を起動する。ここで [useWalk.ts](../../HishoChan/src/useWalk.ts) の `useTasks` を一度だけ呼び、タブ間の状態を共有する。Web 版は [APIクライアント](../../HishoChan/src/api/client.ts) を渡し、ファイルから開くオフライン版はメモリ内で動かす。
 
 ```mermaid
 flowchart TB

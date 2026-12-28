@@ -83,6 +83,8 @@ class Reminder(models.Model):
     grace_min = models.PositiveIntegerField(null=True, blank=True)
     snoozed_until = models.DateTimeField(null=True, blank=True)
     state = models.CharField(max_length=7, default="pending")
+    # 完了による停止と、本人が通知を解除した場合を区別する。
+    resume_on_reopen = models.BooleanField(default=False)
 
     class Meta:
         db_table = "reminder"

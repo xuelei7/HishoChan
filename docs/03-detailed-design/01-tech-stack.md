@@ -8,7 +8,7 @@
 
 [Docker Compose](../../compose.yaml) の `frontend` コンテナで Node.js 24、Vue 3、TypeScript、Vite を動かす。ホスト側でソースを編集し、ブラウザから http://127.0.0.1:5173/ で確認する。依存関係のインストール、テスト、ビルドもコンテナ内で行う。起動手順は[ルートの README](../../README.md)を参照。
 
-Phase 4.3 で `backend` コンテナに Python 3.13、Django 5.2 と SQLite を追加した。DB は名前付きボリューム `planner_data` に保存する。Vue からの読み書きは Phase 4.4 で接続する。
+Phase 4.3 で `backend` コンテナに Python 3.13、Django 5.2 と SQLite を追加した。DB は名前付きボリューム `planner_data` に保存する。Phase 4.4 から Vue は Vite のプロキシを通して Django の予定 API を呼び出す。
 
 ## 初版で使う技術
 

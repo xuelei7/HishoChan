@@ -257,8 +257,9 @@ components:
         reminder:
           type: [object, 'null']
           additionalProperties: false
-          required: [revision, state, rule, snoozed_until, next_due_at]
+          required: [revision, state, rule, snoozed_until, next_due_at, resume_on_reopen]
           properties:
+            resume_on_reopen: {type: boolean}
             revision: {$ref: '#/components/schemas/PositiveInt'}
             state: {enum: [pending, ready, error, 'off']}
             rule: {$ref: '#/components/schemas/Rule'}
@@ -295,7 +296,7 @@ components:
           additionalProperties: false
           required: [action, task_id, version, revision]
           properties:
-            action: {enum: [complete, delete]}
+            action: {enum: [complete, reopen, delete]}
             task_id: {$ref: '#/components/schemas/PositiveInt'}
             version: {$ref: '#/components/schemas/PositiveInt'}
             revision: {$ref: '#/components/schemas/Revision'}
@@ -371,7 +372,7 @@ components:
               task_id: {$ref: '#/components/schemas/PositiveInt'}
               version: {$ref: '#/components/schemas/PositiveInt'}
               revision: {$ref: '#/components/schemas/Revision'}
-              result: {enum: [created, updated, completed, deleted, snoozed, retry_requested]}
+              result: {enum: [created, updated, completed, reopened, deleted, snoozed, retry_requested]}
               reminder_state: {enum: [pending, ready, error, 'off', null]}
     Delivery:
       type: object
