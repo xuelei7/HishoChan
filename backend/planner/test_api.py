@@ -118,3 +118,29 @@ class TaskApiTests(TestCase):
         self.assertEqual(self.client.get(LIST).json(), [])
         row = self.client.get("/api/v1/tasks/?date=2026-12-29").json()[0]
         self.assertEqual(row["reminder"]["rule"], rule)
+
+
+class SettingsTests(TestCase):
+    url = "/api/v1/settings/"
+
+    def test_settings_are_scoped_and_csrf_protected(self):
+        client = Client(enforce_csrf_checks=True)
+        other = UserProfile.objects.create()
+        data = {"muted": True, "focus_mode": True}
+        response = client.get(self.url)
+        self.assertEqual(response.json(), {"muted": False, "focus_mode": False, "subscribed": False})
+        self.assertEqual(client.put(self.url, data, content_type="application/json").status_code, 403)
+        response = client.put(self.url, data, content_type="application/json",
+                              HTTP_X_CSRFTOKEN=response.cookies["csrftoken"].value)
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+        self.assertEqual(client.get(self.url).json(), {**data, "subscribed": False})
+        other.refresh_from_db()
+        self.assertFalse(other.muted)
+
+    def test_invalid_settings_do_not_change_profile(self):
+        for data in [{"muted": True}, {"muted": 1, "focus_mode": False},
+                     {"muted": True, "focus_mode": False, "owner_id": 1}]:
+            result = self.client.put(self.url, data, content_type="application/json")
+            self.assertEqual(result.status_code, 400)
+        self.assertFalse(self.client.get(self.url).json()["muted"])

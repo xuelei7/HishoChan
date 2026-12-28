@@ -1,6 +1,6 @@
 import type { Task, Change, Proposal } from '../useWalk'
+import { noticeTime, type Rule } from '../scheduleTime.ts'
 
-export type Rule = { mode: 'absolute'; notify_at: string } | { mode: 'start' } | { mode: 'before'; lead_min: number }
 interface ApiTask {
   task_id: number
   version: number
@@ -20,19 +20,6 @@ const icons: Record<string, Task['icon']> = {
 const pendingKey = 'hishochan.pending'
 const utc = (value: string) => new Date(value).toISOString().replace(/\.000Z$/, 'Z')
 
-function noticeTime(item: ApiTask) {
-  const reminder = item.reminder
-  if (!reminder || (reminder.state === 'off' && !reminder.resume_on_reopen)) return null
-  const { rule } = reminder
-  if (rule.mode === 'absolute') {
-    return new Date(Date.parse(rule.notify_at) + 9 * 3600000).toISOString().slice(11, 16)
-  }
-  const { start_time, planned_on } = item.fields
-  if (!start_time || rule.mode === 'start') return start_time
-  return new Date(Date.parse(planned_on + 'T' + start_time + 'Z') - rule.lead_min * 60000)
-    .toISOString().slice(11, 16)
-}
-
 export function decodeTask(item: ApiTask): Task {
   const { task_id, version, status, fields, reminder } = item
   if (!Number.isSafeInteger(task_id) || task_id < 1 || !Number.isInteger(version) || version < 1 ||
@@ -45,7 +32,9 @@ export function decodeTask(item: ApiTask): Task {
   return {
     ...fields, task_id, version, status, revision: reminder?.revision ?? null,
     reminderRule: reminder && reminder.state !== 'off' ? reminder.rule : undefined,
-    notice_time: noticeTime(item), icon: Object.hasOwn(icons, fields.title) ? icons[fields.title] : undefined,
+    notice_time: reminder && (reminder.state !== 'off' || reminder.resume_on_reopen)
+      ? noticeTime(fields, reminder.rule) : null,
+    icon: Object.hasOwn(icons, fields.title) ? icons[fields.title] : undefined,
   }
 }
 
@@ -77,13 +66,21 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path: string, body?: string, signal?: AbortSignal) {
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT'
+  body?: string
+  signal?: AbortSignal
+}
+
+async function request(path: string, options: RequestOptions = {}) {
+  const { method = 'GET', body, signal } = options
   const token = document.cookie.split('; ').find(c => c.startsWith('csrftoken='))?.slice('csrftoken='.length)
   const response = await fetch('/api/v1/' + path, {
-    method: body ? 'POST' : 'GET', body, cache: 'no-store',
+    method, body, cache: 'no-store',
     headers: body ? { 'Content-Type': 'application/json', 'X-CSRFToken': token ?? '' } : {},
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(10000),
   })
+  if (response.status === 204) return
   const data = await response.json().catch(() => null)
   if (!response.ok) {
     throw new ApiError(data?.message || '通信に失敗しました。', response.status)
@@ -91,10 +88,21 @@ async function request(path: string, body?: string, signal?: AbortSignal) {
   return data
 }
 
+export async function getSettings(): Promise<{ muted: boolean; focus_mode: boolean }> {
+  const data = await request('settings/')
+  if (typeof data?.muted !== 'boolean' || typeof data.focus_mode !== 'boolean') throw new Error()
+  return data
+}
+
+export async function saveMuted(muted: boolean) {
+  const { focus_mode } = await getSettings()
+  await request('settings/', { method: 'PUT', body: JSON.stringify({ muted, focus_mode }) })
+}
+
 export async function proposeText(text: string, context: string | undefined, draft: readonly Change[] | undefined,
   base: readonly Task[], signal: AbortSignal): Promise<Proposal> {
   const body = JSON.stringify({ text, context, draft: draft?.map(change => encodeChange(change, base)) })
-  const data = await request('proposals/', body, signal)
+  const data = await request('proposals/', { method: 'POST', body, signal })
   if (typeof data?.message !== 'string' || !data.message.trim()) throw new Error()
   if (data.kind === 'question' || data.kind === 'answer') return { kind: data.kind, message: data.message }
   if (data.kind !== 'proposal' || !Array.isArray(data.changes) || !data.changes.length) throw new Error()
@@ -140,7 +148,7 @@ export function prepare(changes: readonly Change[], tasks: readonly Task[]) {
   const body = JSON.stringify({ operation_id, confirmed: true, changes: changes.map(c => encodeChange(c, tasks)) })
   async function send() {
     try {
-      verifyReceipt(operation_id, await request('task-changes/', body), changes.length)
+      verifyReceipt(operation_id, await request('task-changes/', { method: 'POST', body }), changes.length)
     } catch (error) {
       if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
         sessionStorage.removeItem(pendingKey)

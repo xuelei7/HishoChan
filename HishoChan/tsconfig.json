@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "strict": true, "noEmit": true, "target": "ES2022",
+    "strict": true, "noEmit": true, "allowImportingTsExtensions": true, "target": "ES2022",
     "module": "ESNext", "moduleResolution": "Bundler",
     "types": ["vite/client"], "skipLibCheck": true
   },

@@ -3,17 +3,18 @@ from functools import wraps
 
 from django.db import DatabaseError
 from django.db.models import OuterRef, Subquery
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_POST, require_safe
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from . import changes, proposals, validation
-from .models import Delivery, OperationReceipt, Task
+from .models import Delivery, OperationReceipt, PushSubscription, Task, UserProfile
 from .validation import ApiError
 
 # 認証導入まではローカルのデモ用利用者に限定する。
 DEMO_OWNER = 1
+PROPOSAL_MAX_BYTES = 32 * 1024
 
 
 @require_safe
@@ -26,6 +27,17 @@ def health(request):
     return JsonResponse({"status": "ok"})
 
 
+def json_body(request, *, max_bytes=None):
+    if request.content_type != "application/json":
+        raise ApiError(400, "bad_request", "JSON形式で送信してください。")
+    if max_bytes is not None and len(request.body) > max_bytes:
+        raise ApiError(400, "bad_request", "入力形式または文字数を確認してください。")
+    try:
+        return json.loads(request.body)
+    except (ValueError, RecursionError):
+        raise ApiError(400, "bad_request", "入力形式を確認してください。") from None
+
+
 def api(view):
     @never_cache
     @wraps(view)
@@ -34,12 +46,35 @@ def api(view):
             if "owner_id" in request.GET:
                 raise ApiError(400, "bad_request", "利用者は指定できません。")
             data = view(request, *args, **kwargs)
+            if data is None:
+                return HttpResponse(status=204)
             return JsonResponse(data, safe=not isinstance(data, list))
         except ApiError as error:
             return JsonResponse(error.data, status=error.status)
         except DatabaseError:
             return JsonResponse({"code": "unavailable", "message": "データベースに接続できません。"}, status=503)
     return wrapped
+
+
+@require_http_methods(["GET", "PUT"])
+@ensure_csrf_cookie
+@api
+def settings(request):
+    profiles = UserProfile.objects.filter(pk=DEMO_OWNER)
+    if request.method == "GET":
+        profile = profiles.first()
+        if not profile:
+            changes.not_found()
+        return {
+            "focus_mode": profile.focus_mode, "muted": profile.muted,
+            "subscribed": PushSubscription.objects.filter(owner_id=DEMO_OWNER).exists(),
+        }
+    data = json_body(request)
+    if (not isinstance(data, dict) or data.keys() != {"muted", "focus_mode"}
+            or any(type(value) is not bool for value in data.values())):
+        raise ApiError(400, "bad_request", "消音と集中モードの設定を確認してください。")
+    if profiles.update(**data) != 1:
+        changes.not_found()
 
 
 def utc(value):
@@ -123,10 +158,9 @@ def operation(request, operation_id):
 @require_POST
 @api
 def proposal(request):
-    if request.content_type != "application/json" or len(request.body) > 32768:
-        raise ApiError(400, "bad_request", "入力形式または文字数を確認してください。")
+    data = json_body(request, max_bytes=PROPOSAL_MAX_BYTES)
     try:
-        return proposals.propose(DEMO_OWNER, json.loads(request.body))
+        return proposals.propose(DEMO_OWNER, data)
     except (ValueError, RecursionError, OverflowError):
         raise ApiError(400, "bad_request", "入力形式を確認してください。") from None
 
@@ -134,10 +168,9 @@ def proposal(request):
 @require_POST
 @api
 def task_changes(request):
-    if request.content_type != "application/json":
-        raise ApiError(400, "bad_request", "JSON形式で送信してください。")
+    data = json_body(request)
     try:
-        return receipt_data(changes.commit(DEMO_OWNER, json.loads(request.body)))
+        return receipt_data(changes.commit(DEMO_OWNER, data))
     except (ValueError, RecursionError):
         raise ApiError(400, "bad_request", "入力形式を確認してください。") from None
 

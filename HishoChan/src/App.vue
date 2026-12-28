@@ -163,6 +163,7 @@ function restart() {
     {{ restoring ? '保存結果を確認しています…' : saving ? '保存中です…' : '予定を取得しています…' }}
   </div>
   <HomeView v-show="!scheduleOpen && !loadError" :inert="busy" :offline :key="resetKey" :tasks :today :time="now.slice(11)"
+    :active="!scheduleOpen && !editor && !loadError && !uncertain"
     @edit="edit" @toggle="toggle" @reset="restart" @examples="addExamples" />
   <ScheduleView v-show="scheduleOpen && !loadError" :inert="saving || uncertain || restoring" v-model:day="selectedDay" :loading :key="'schedule-' + resetKey" :confirmed :draft :today
     :time="now.slice(11)" @edit="edit" @toggle="toggle" @home="navigate(false)" />

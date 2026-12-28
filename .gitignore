@@ -20,3 +20,6 @@ __pycache__/
 *.sqlite3
 *.sqlite3-*
 .venv/
+
+# 提出用にローカルで生成したファイル
+/submission/

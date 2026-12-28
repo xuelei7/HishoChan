@@ -6,10 +6,10 @@ import { displayTime, taskRows, timeLabels } from './taskRows'
 import ConversationPanel from './ConversationPanel.vue'
 import ScheduleBar from './ScheduleBar.vue'
 
-const props = defineProps<{ tasks: ReturnType<typeof useTasks>; today: string; time: string; offline: boolean }>()
+const props = defineProps<{ tasks: ReturnType<typeof useTasks>; today: string; time: string; offline: boolean; active: boolean }>()
 defineEmits<{ edit: [day: string, task?: Task]; toggle: [task: Task]; reset: []; examples: [] }>()
 const { confirmed, draft, propose, accept, reject } = props.tasks
-const { input, reply, needsReply, clearConversation } = props.tasks
+const { clearConversation } = props.tasks
 onBeforeUnmount(props.tasks.cancelRequest)
 watch(() => props.today, clearConversation)
 const schedule = computed(() => taskRows(confirmed.value, draft.value, props.today))
@@ -68,31 +68,19 @@ async function decide(id: number, approved: boolean) {
   }
 }
 
-function submit() {
-  const text = input.value.trim().replace(/[。！!]+$/, '')
-  const id = draft.value?.id
-  if (id && /^(いいえ|やめて|却下|取り消し|キャンセル)$/.test(text)) {
-    decide(id, false)
-  } else if (/^(はい|うん|確定|それでお願い|この案で確定)$/.test(text)) {
-    input.value = ''
-    if (id && !needsReply.value && !reply.value) decide(id, true)
-    else reply.value = '確定する内容を確認して、確定ボタンを押してください。'
-  } else if (/^(もう一度|たぶん)$/.test(text)) {
-    input.value = ''
-  } else {
-    props.tasks.ask(props.today)
-  }
+async function submit(presentedId?: number) {
+  await props.tasks.respond(props.today, presentedId, decide)
 }
 </script>
 
 <template>
   <main class="home">
-    <ConversationPanel :tasks :confirmed="displayTime(morning?.task.start_time ?? null)"
+    <ConversationPanel :tasks :active :submit :confirmed="displayTime(morning?.task.start_time ?? null)"
       :draft-id="draft?.id" :proposed="morning?.proposed?.start_time"
       :with-laundry :laundry-time="displayTime(wash.start_time)" :result="result?.status ?? null"
       :can-propose="!!canPropose" :summary :offline :empty="!schedule.count && !tasks.loading.value"
       @examples="$emit('examples')"
-      @submit="submit" @propose="proposeWalk" @decide="decide" @reset="$emit('reset')" @add="$emit('edit', today)" />
+      @propose="proposeWalk" @decide="decide" @reset="$emit('reset')" @add="$emit('edit', today)" />
     <ScheduleBar v-bind="schedule" :labels @edit="$emit('edit', today, $event)"
       @toggle="$emit('toggle', $event)" />
   </main>

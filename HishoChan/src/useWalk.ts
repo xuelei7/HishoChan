@@ -1,5 +1,5 @@
 import { readonly, ref } from 'vue'
-import type { Rule } from './api/client'
+import type { Rule } from './scheduleTime'
 
 export interface TaskFields {
   title: string
@@ -82,6 +82,29 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
     context = undefined
     input.value = reply.value = ''
     failed.value = needsReply.value = false
+  }
+
+  // 音声と文字で共通の返答処理。相づちに訂正が続く場合は全文を解析する。
+  async function respond(today: string, presentedId: number | undefined,
+    decide: (id: number, approved: boolean) => Promise<void>) {
+    if (thinking.value || saving.value || uncertain.value) return
+    const text = input.value.trim().replace(/[。！!]+$/, '').replace(/[、,\s]/g, '')
+    const id = draft.value?.id
+    if (presentedId !== undefined && presentedId !== id) return
+    if (/^(はい|うん|確定|それでお願い(?:します)?|うんそれでお願い|この案で確定)$/.test(text)) {
+      input.value = ''
+      if (id && presentedId === id && !needsReply.value && !reply.value && !error.value)
+        await decide(id, true)
+      else if (!id && !needsReply.value) reply.value = '予定の内容を教えてください。'
+    } else if (/^(いいえ|やめて|却下|取り消し|キャンセル)$/.test(text)) {
+      input.value = ''
+      if (id && presentedId === id) await decide(id, false)
+      else if (!id) clearConversation()
+    } else if (/^(もう一度|たぶん|もう一回)$/.test(text)) {
+      input.value = ''
+    } else {
+      await ask(today)
+    }
   }
 
   async function ask(today: string) {
@@ -292,6 +315,6 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
   return {
     confirmed: readonly(confirmed), draft: readonly(draft), propose, accept, reject, save, reset,
     load, persist, loading, saving, restoring, error, loadError, uncertain, conflict, retry, restore,
-    input, reply, thinking, needsReply, failed, ask, clearConversation, cancelRequest,
+    input, reply, thinking, needsReply, failed, ask, respond, clearConversation, cancelRequest,
   }
 }

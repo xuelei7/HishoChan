@@ -1,3 +1,4 @@
+import { noticeTime } from './scheduleTime.ts'
 import type { Change, Draft, Task, TaskFields } from './useWalk'
 
 export interface TaskRow {
@@ -9,12 +10,7 @@ export interface TaskRow {
 
 // 通知条件は送信用の案に残し、予定バー用のコピーだけに表示時刻を付ける。
 function previewFields(fields: TaskFields, rule: Task['reminderRule']) {
-  if (rule?.mode === 'absolute') fields.notice_time = japanDateTime(new Date(rule.notify_at)).slice(11)
-  else if (rule && fields.start_time) {
-    const start = Date.parse(fields.planned_on + 'T' + fields.start_time + '+09:00')
-    const minutes = rule.mode === 'before' ? rule.lead_min : 0
-    fields.notice_time = japanDateTime(new Date(start - minutes * 60000)).slice(11)
-  }
+  if (rule) fields.notice_time = noticeTime(fields, rule)
   return fields
 }
 
@@ -58,10 +54,7 @@ export function displayTime(time: string | null) {
   return time === null ? '時刻未定' : time.replace(/^0/, '')
 }
 
-// 入力欄と予定表は日本時間、期限の保存値は UTC。
-export function japanDateTime(date: Date) {
-  return new Date(date.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 16)
-}
+export { japanDateTime } from './scheduleTime.ts'
 
 export function shiftDate(day: string, offset: number) {
   const date = new Date(day + 'T00:00:00Z')

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decodeTask, encodeChange, pendingId, prepare, recover } from '../src/api/client.ts'
+import { decodeTask, encodeChange, pendingId, prepare, recover, saveMuted } from '../src/api/client.ts'
 
 const fields = { title: '朝食', planned_on: '2026-12-28', start_time: null, duration_min: 20, deadline_at: null }
 const create = { action: 'create', fields }
@@ -12,6 +12,20 @@ Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value:
   getItem: key => storage.get(key) ?? null,
   removeItem: key => storage.delete(key)
 } })
+
+test('消音設定は最新の集中モードを維持し、本文のない204応答を受け取る', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init])
+    if (init.method === 'GET') return Response.json({ focus_mode: true, muted: false, subscribed: false })
+    return new Response(null, { status: 204 })
+  })
+  await saveMuted(true)
+  assert.deepEqual(calls.map(([url, init]) => [url, init.method]),
+    [['/api/v1/settings/', 'GET'], ['/api/v1/settings/', 'PUT']])
+  assert.deepEqual(JSON.parse(calls[1][1].body), { muted: true, focus_mode: true })
+  assert.equal(calls[1][1].headers['X-CSRFToken'], 'test')
+})
 
 test('通知と期限を日本時間からUTCへ変換し、日付移動と通知解除を区別する', () => {
   const reminder = { revision: 3, state: 'off', resume_on_reopen: true,

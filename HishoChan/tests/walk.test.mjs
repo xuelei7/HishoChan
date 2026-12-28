@@ -392,3 +392,34 @@ test('開始15分前の通知案は変更後の時刻に追従し、確定済み
   assert.equal(rows[1].task.notice_time, '09:10')
   assert.deepEqual(tasks.draft.value.changes[1], add)
 })
+
+test('音声で確認した案の番号が違う場合や不明な場合に確定しない', async () => {
+  const tasks = useTasks(initial)
+  const first = tasks.propose([moveWalk('08:30')])
+  const current = tasks.propose([moveWalk('08:45')])
+  const decide = async (id, approved) => approved ? tasks.accept(id) : tasks.reject(id)
+  for (const id of [first, undefined]) {
+    tasks.input.value = 'はい'
+    await tasks.respond(day, id, decide)
+    assert.equal(tasks.draft.value.id, current)
+  }
+  tasks.input.value = 'たぶん'
+  await tasks.respond(day, current, decide)
+  assert.deepEqual(tasks.confirmed.value, initial)
+  tasks.input.value = 'うん、それでお願い。'
+  await tasks.respond(day, current, decide)
+  assert.equal(tasks.draft.value, null)
+  assert.equal(schedule(tasks).rows[0].task.start_time, '08:45')
+})
+
+test('音声で案を却下したら変更前の予定を保つ', async () => {
+  const tasks = useTasks(initial)
+  const id = tasks.propose([moveWalk('08:30'), addLaundry()])
+  tasks.input.value = 'やめて'
+  await tasks.respond(day, id, async (target, yes) => {
+    assert.equal(yes, false)
+    tasks.reject(target)
+  })
+  assert.equal(tasks.draft.value, null)
+  assert.deepEqual(tasks.confirmed.value, initial)
+})

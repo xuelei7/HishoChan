@@ -34,6 +34,13 @@ export function spokenText(text: string) {
     .replaceAll('→', 'から、').replaceAll('\n', '。')
 }
 
+// 句点のない認識結果でも、通知の依頼が終わって次の用事が始まる箇所を区切る。
+function transcript(text: string) {
+  return text.trim()
+    .replace(/(\d)\s+(?=時|分|月|日)/g, '$1')
+    .replace(/(教えて|知らせて|通知して|お願い)\s*(?=今日|明日|朝|午前|午後|夕方|夜|\d+時)/g, '$1。')
+}
+
 const errors: Record<string, string> = {
   'not-allowed': 'マイクが許可されていません。文字で入力できます。',
   'service-not-allowed': '音声認識が許可されていません。文字で入力できます。',
@@ -113,7 +120,7 @@ export function useSpeech(input: Ref<string>, muted: Ref<boolean>, current: () =
           if (mic !== recognizer) return
           recognizer.onspeechstart()
           const results = Array.from(event.results)
-          input.value = results.map(result => result[0].transcript).join('').trim()
+          input.value = transcript(results.map(result => result[0].transcript).join(''))
           complete = results.length > 0 && results.every(result => result.isFinal)
         }
         recognizer.onerror = event => {
@@ -131,6 +138,10 @@ export function useSpeech(input: Ref<string>, muted: Ref<boolean>, current: () =
           clearTimers()
           if (!complete || !input.value || input.value.length > 500)
             return end('聞き取った内容を確認し、文字で直して送信してください。')
+          if (/^(会話を終了|マイクを止めて|読み上げをやめて)[。！!]*$/.test(input.value)) {
+            input.value = ''
+            return end()
+          }
           mode.value = 'processing'
           try {
             await submit(draftId)

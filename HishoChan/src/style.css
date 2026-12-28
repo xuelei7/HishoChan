@@ -270,3 +270,28 @@ input { font: inherit; font-weight: normal; font-size: 16px; color: #263f3a; bac
 .bubble .plan { color: #255f52; text-align: left; line-height: 1.8; margin-top: 8px; }
 .talk:has(.ask) .portrait img { width: clamp(160px, 29vh, 290px); }
 .talk:has(.plan) .portrait img { width: clamp(120px, 20vh, 220px); }
+
+.voice { margin: 0 auto 12px; }
+.voice-controls { display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; }
+.voice-controls button, .voice-help button {
+  padding: 7px 14px; font-size: 14px; box-shadow: none; display: inline-flex; align-items: center; gap: 5px;
+}
+.voice-controls svg { width: 18px; height: 18px; }
+.voice-controls .end-voice { color: #8e361e; background: #ffebdf; border-color: #ecc9ba; }
+.voice-controls [aria-pressed="true"] { color: #fff; background: #43615b; }
+.voice-status { margin-top: 10px; font-size: 13px; font-weight: 600; color: #41655c; }
+.voice-status::before {
+  content: ""; display: inline-block; margin-right: 6px; width: 8px; height: 8px;
+  border-radius: 50%; background: #8ba097; vertical-align: 1px;
+}
+.voice-status.listening::before { background: #c44a29; box-shadow: 0 0 0 4px #c44a2924; }
+.voice-help { font-size: 12px; color: #54675f; margin-top: 3px; }
+.voice-help button { padding: 2px 8px; font-size: 12px; }
+.talk:has(.voice) .portrait { margin: 19px auto 12px; }
+@media (max-height: 820px) {
+  .talk:has(.voice) .portrait img { width: clamp(120px, 22vh, 180px); }
+}
+@media (max-width: 740px) {
+  .voice-controls { gap: 5px; }
+  .voice-controls button { font-size: 13px; padding: 7px 10px; }
+}

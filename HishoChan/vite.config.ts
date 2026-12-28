@@ -6,5 +6,4 @@ export default defineConfig({
   // Django が POST の Origin と Host を照合できるようにブラウザ側の Host を保つ。
   server: { proxy: { '/api/': { target: 'http://backend:8000', changeOrigin: false } } },
   base: './',
-  build: { assetsInlineLimit: 2_000_000 },
 })
