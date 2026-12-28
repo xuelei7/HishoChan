@@ -1,0 +1,396 @@
+openapi: 3.1.0
+info:
+  title: 秘書ちゃん API
+  version: 0.1.0
+  description: Phase 3.4 の設計案。認証前はローカルの架空データだけを対象にする。
+servers:
+  - url: /api/v1
+paths:
+  /tasks/:
+    get:
+      operationId: listTasks
+      summary: 本人の指定日のタスクを取得する
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: status
+          in: query
+          schema: {type: string, enum: [all, open, done], default: all}
+      responses:
+        '200':
+          description: 削除済みを除外し、時刻未定を最後に並べる
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Task'}
+        default: {$ref: '#/components/responses/Error'}
+  /tasks/{task_id}/:
+    get:
+      operationId: getTask
+      summary: タスクと現在の通知条件を取得する
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema: {$ref: '#/components/schemas/PositiveInt'}
+      responses:
+        '200':
+          description: 本人の未削除タスク
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Task'}
+        default: {$ref: '#/components/responses/Error'}
+  /proposals/:
+    post:
+      operationId: proposeChanges
+      summary: 日本語の入力から未確定の案または確認質問を返す
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProposalInput'}
+      responses:
+        '200':
+          description: タスク・通知・操作結果への書き込みなし
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Proposal'}
+        default: {$ref: '#/components/responses/Error'}
+  /task-changes/:
+    post:
+      operationId: commitTaskChanges
+      summary: 本人が確認した変更をすべてまとめて保存する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Commit'}
+      responses:
+        '200': {$ref: '#/components/responses/Committed'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /operations/{operation_id}/:
+    get:
+      operationId: getOperation
+      summary: 通信が途切れた操作の確定結果を照会する
+      parameters:
+        - in: path
+          name: operation_id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200': {$ref: '#/components/responses/Committed'}
+        '404': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /settings/:
+    get:
+      operationId: getSettings
+      summary: 集中・消音と購読の登録状態を確認する
+      responses:
+        '200':
+          description: 本人の設定
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [focus_mode, muted, subscribed]
+                properties:
+                  focus_mode: {type: boolean}
+                  muted: {type: boolean}
+                  subscribed: {type: boolean}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: updateSettings
+      summary: 集中モードと消音の設定を置き換える
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [focus_mode, muted]
+              properties:
+                focus_mode: {type: boolean}
+                muted: {type: boolean}
+      responses:
+        '204': {description: 設定反映済み}
+        default: {$ref: '#/components/responses/Error'}
+  /push-subscription/:
+    put:
+      operationId: putSubscription
+      summary: 本人のブラウザの購読情報を登録または更新する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [endpoint, p256dh, auth]
+              properties:
+                endpoint: {type: string, format: uri, pattern: '^https://'}
+                p256dh: {type: string, minLength: 1}
+                auth: {type: string, minLength: 1}
+      responses:
+        '204': {description: 登録済み}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: removeSubscription
+      summary: 本人の購読だけを解除する
+      responses:
+        '204': {description: 登録なしの場合も同じ応答}
+        default: {$ref: '#/components/responses/Error'}
+  /deliveries/claim/:
+    post:
+      operationId: claimDelivery
+      summary: 前面のタブが受け取れる通知を最大1件取得する
+      responses:
+        '200': {$ref: '#/components/responses/CurrentDelivery'}
+        '204': {description: 今受け取れる通知なし}
+        default: {$ref: '#/components/responses/Error'}
+  /deliveries/{delivery_id}/:
+    get:
+      operationId: getDelivery
+      summary: 通知を開いたときに対象タスクと予約の有効性を確認する
+      parameters:
+        - {$ref: '#/components/parameters/DeliveryId'}
+      responses:
+        '200': {$ref: '#/components/responses/CurrentDelivery'}
+        '410': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /deliveries/{delivery_id}/receipt/:
+    put:
+      operationId: recordReceipt
+      summary: 前面またはService Workerで通知を受信したことを記録する
+      parameters:
+        - {$ref: '#/components/parameters/DeliveryId'}
+      responses:
+        '204': {description: 初回の受信報告時刻を保持する}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  parameters:
+    DeliveryId:
+      name: delivery_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    Error:
+      description: エラー。会話本文や購読情報は含めない
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Committed:
+      description: 初回の確定結果。再送時も同じ結果を返す
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Receipt'}
+    CurrentDelivery:
+      description: 現在有効な通知
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Delivery'}
+  schemas:
+    PositiveInt: {type: integer, minimum: 1}
+    Instant: {type: string, format: date-time, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'}
+    Revision:
+      description: 通知条件を一度も作っていない場合のみnull
+      type: [integer, 'null']
+      minimum: 1
+    Fields:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: {type: string, pattern: '\S'}
+        planned_on: {type: string, format: date}
+        start_time: {type: [string, 'null'], pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'}
+        is_fixed: {type: boolean}
+        preferred_from:
+          oneOf: [{$ref: '#/components/schemas/Instant'}, {type: 'null'}]
+        preferred_until:
+          oneOf: [{$ref: '#/components/schemas/Instant'}, {type: 'null'}]
+        deadline_at:
+          oneOf: [{$ref: '#/components/schemas/Instant'}, {type: 'null'}]
+        duration_min: {type: [integer, 'null'], minimum: 1}
+        remaining_min: {type: [integer, 'null'], minimum: 0}
+        importance: {type: [integer, 'null'], minimum: 1, maximum: 3}
+    Rule:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [mode]
+          properties:
+            mode: {const: start}
+            grace_min: {$ref: '#/components/schemas/PositiveInt'}
+        - type: object
+          additionalProperties: false
+          required: [mode, lead_min]
+          properties:
+            mode: {const: before}
+            lead_min: {$ref: '#/components/schemas/PositiveInt'}
+        - type: object
+          additionalProperties: false
+          required: [mode, notify_at]
+          properties:
+            mode: {const: absolute}
+            notify_at: {$ref: '#/components/schemas/Instant'}
+    Task:
+      type: object
+      additionalProperties: false
+      required: [task_id, version, fields, status, completed_at, reminder]
+      properties:
+        task_id: {$ref: '#/components/schemas/PositiveInt'}
+        version: {$ref: '#/components/schemas/PositiveInt'}
+        fields:
+          $ref: '#/components/schemas/Fields'
+          required: [title, planned_on, start_time, is_fixed, preferred_from, preferred_until, deadline_at, duration_min, remaining_min, importance]
+        status: {enum: [open, done]}
+        completed_at:
+          oneOf: [{$ref: '#/components/schemas/Instant'}, {type: 'null'}]
+        reminder:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [revision, state, rule, snoozed_until, next_due_at]
+          properties:
+            revision: {$ref: '#/components/schemas/PositiveInt'}
+            state: {enum: [pending, ready, error, 'off']}
+            rule: {$ref: '#/components/schemas/Rule'}
+            snoozed_until:
+              oneOf: [{$ref: '#/components/schemas/Instant'}, {type: 'null'}]
+            next_due_at:
+              oneOf: [{$ref: '#/components/schemas/Instant'}, {type: 'null'}]
+    Change:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, fields]
+          properties:
+            action: {const: create}
+            fields:
+              $ref: '#/components/schemas/Fields'
+              required: [title, planned_on]
+            reminder: {$ref: '#/components/schemas/Rule'}
+        - type: object
+          additionalProperties: false
+          required: [action, task_id, version, revision]
+          anyOf:
+            - required: [fields]
+            - required: [reminder]
+          properties:
+            action: {const: update}
+            task_id: {$ref: '#/components/schemas/PositiveInt'}
+            version: {$ref: '#/components/schemas/PositiveInt'}
+            revision: {$ref: '#/components/schemas/Revision'}
+            fields: {$ref: '#/components/schemas/Fields'}
+            reminder:
+              oneOf: [{$ref: '#/components/schemas/Rule'}, {type: 'null'}]
+        - type: object
+          additionalProperties: false
+          required: [action, task_id, version, revision]
+          properties:
+            action: {enum: [complete, delete]}
+            task_id: {$ref: '#/components/schemas/PositiveInt'}
+            version: {$ref: '#/components/schemas/PositiveInt'}
+            revision: {$ref: '#/components/schemas/Revision'}
+            delivery_id: {type: string, format: uuid}
+        - type: object
+          additionalProperties: false
+          required: [action, task_id, version, revision, until]
+          properties:
+            action: {const: snooze}
+            task_id: {$ref: '#/components/schemas/PositiveInt'}
+            version: {$ref: '#/components/schemas/PositiveInt'}
+            revision: {$ref: '#/components/schemas/PositiveInt'}
+            delivery_id: {type: string, format: uuid, description: 通知からの操作では必須。予定タブからの延期では省略}
+            until: {$ref: '#/components/schemas/Instant'}
+        - type: object
+          additionalProperties: false
+          required: [action, task_id, version, revision]
+          properties:
+            action: {const: retry_reminder}
+            task_id: {$ref: '#/components/schemas/PositiveInt'}
+            version: {$ref: '#/components/schemas/PositiveInt'}
+            revision: {$ref: '#/components/schemas/PositiveInt'}
+    Changes:
+      type: array
+      minItems: 1
+      items: {$ref: '#/components/schemas/Change'}
+    ProposalInput:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: {type: string, pattern: '\S'}
+        draft: {$ref: '#/components/schemas/Changes'}
+        context: {type: string, minLength: 1, description: 追加質問に答えるための未解決の入力と質問}
+        delivery_id: {type: string, format: uuid}
+    Proposal:
+      type: object
+      additionalProperties: false
+      required: [kind, message]
+      properties:
+        kind: {enum: [proposal, question, answer]}
+        message: {type: string, minLength: 1}
+        changes: {$ref: '#/components/schemas/Changes'}
+      if:
+        properties:
+          kind: {const: proposal}
+      then:
+        required: [changes]
+      else:
+        not: {required: [changes]}
+    Commit:
+      type: object
+      additionalProperties: false
+      required: [operation_id, confirmed, changes]
+      properties:
+        operation_id: {type: string, format: uuid}
+        confirmed: {const: true}
+        changes: {$ref: '#/components/schemas/Changes'}
+    Receipt:
+      type: object
+      additionalProperties: false
+      required: [operation_id, results]
+      properties:
+        operation_id: {type: string, format: uuid}
+        results:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [task_id, version, revision, result, reminder_state]
+            properties:
+              task_id: {$ref: '#/components/schemas/PositiveInt'}
+              version: {$ref: '#/components/schemas/PositiveInt'}
+              revision: {$ref: '#/components/schemas/Revision'}
+              result: {enum: [created, updated, completed, deleted, snoozed, retry_requested]}
+              reminder_state: {enum: [pending, ready, error, 'off', null]}
+    Delivery:
+      type: object
+      additionalProperties: false
+      required: [delivery_id, task_id, version, revision, stage, reason, due_at, message]
+      properties:
+        delivery_id: {type: string, format: uuid}
+        task_id: {$ref: '#/components/schemas/PositiveInt'}
+        version: {$ref: '#/components/schemas/PositiveInt'}
+        revision: {$ref: '#/components/schemas/PositiveInt'}
+        stage: {enum: [normal, important]}
+        reason: {enum: [start, grace, before, absolute, snooze]}
+        due_at: {$ref: '#/components/schemas/Instant'}
+        message: {type: string, minLength: 1}
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: {enum: [bad_request, unauthenticated, forbidden, not_found, version_conflict, operation_mismatch, stale_delivery, invalid_change, ai_unavailable, unavailable, internal_error]}
+        message: {type: string, minLength: 1}
+        index: {type: integer, minimum: 0}
