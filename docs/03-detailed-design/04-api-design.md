@@ -8,6 +8,8 @@ Phase 4.4 では予定一覧、予定詳細、一括保存、操作結果照会�
 
 [要件定義](../01-Requirements.md) ｜ [画面遷移](../02-basic-design/02-screen-transitions.md) ｜ [音声会話](../02-basic-design/04-voice-flow.md) ｜ [通知](../02-basic-design/05-notifications.md) ｜ [構成](02-system-architecture.md) ｜ [DB設計](03-database-design.md)
 
+Phase 4.5 で `POST /api/v1/proposals/` を実装した。入力は `text`（1～500文字）、任意の `draft`（提案中の変更）、`context`（基準日、直前の依頼と質問を `day`、`text`、`question` で表すJSON文字列）。通知への返答は未対応。応答は `proposal`、`question`、`answer` のいずれかで、保存は行わない。
+
 ## 1. API一覧
 
 共通の先頭部分は `/api/v1`。末尾のスラッシュを含めて呼び出す。本文はUTF-8のJSONとし、`204` の応答には本文を付けない。表中のパスは共通部分を省略した。

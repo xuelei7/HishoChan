@@ -54,9 +54,12 @@ const pendingLabels = {
           <template v-else>{{ task.title }}</template><template v-if="proposed && proposed.title !== task.title"> → {{ proposed.title }}</template>
         </h3>
         <div v-if="detailed && task.duration_min" class="duration">{{ task.duration_min }}分</div>
-        <div v-if="task.notice_time && !('status' in task && task.status === 'done')" class="notice">
+        <div v-if="(task.notice_time || proposed?.notice_time) && !('status' in task && task.status === 'done')" class="notice">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 21h4"/></svg>
-          {{ displayTime(task.notice_time) }} にお知らせ
+          <template v-if="task.notice_time && proposed?.notice_time && task.notice_time !== proposed.notice_time">
+            {{ displayTime(task.notice_time) }} →
+          </template>
+          {{ displayTime(proposed?.notice_time ?? task.notice_time ?? null) }} にお知らせ
         </div>
       </div>
       <button v-if="'task_id' in task && !pending && !locked?.includes(task.task_id)"

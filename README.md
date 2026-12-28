@@ -4,7 +4,7 @@
 
 現在の Vue 版では、ホームと予定タブで用事の追加・編集・完了・削除ができます。日付や完了状態で絞り込み、現在と次の予定を確認できます。散歩の時刻変更と洗濯の追加をまとめて提案し、承認してから反映する操作も試せます。
 
-Phase 4.4 で Vue と Django の予定 API を接続しました。**確定した予定は SQLite に保存され、再読み込みや再起動後も残ります。** 未確定の案は画面内だけに保持します。音声・AI・実際の通知は今後実装します。
+Phase 4.5 でホームに日本語の入力欄を追加しました。Ollama で用件を読み取り、Django が日付、時刻、対象の予定を確認して案を作ります。**確定した予定は SQLite に保存され、再読み込みや再起動後も残ります。** 未確定の案は画面内だけに保持します。音声と実際の通知は今後実装します。
 
 ## Docker で起動する
 
@@ -36,6 +36,24 @@ Vite は `/api/` へのリクエストを Django に転送します。前の版�
 - `HishoChan/src/` を編集すると、Vite が変更を検知してブラウザに反映します。ポート 5173 はこの PC のループバックアドレスに限定しています。
 - 起動時に `npm ci` がロックファイルから依存関係を復元します。`node_modules` と npm のキャッシュには Docker の名前付きボリュームを使います。ロックファイルを更新したら `docker compose restart frontend` で再インストールできます。
 
+### 日本語で予定を相談する
+
+初回はローカル AI 用コンテナを起動し、モデルを取得します。起動済みの環境を更新する場合も、次のコマンドをルートで実行します。
+
+~~~sh
+docker compose --profile ai up -d --build
+docker compose exec ollama ollama pull qwen3:0.6b
+docker compose exec ollama ollama list
+~~~
+
+モデルは約522 MBで、専用ボリューム `ollama_data` に残ります。次回からは `docker compose --profile ai up -d` で起動できます。Ollama のポートはホストに公開していません。通常の `docker compose up -d` では AI を新たに起動せず、手動の予定管理だけでも使えます。
+
+ホームに「明日13時から面接。15分前に教えて。朝8時に犬の散歩もお願い」と入力して送信します。「散歩は8時半に変更」と続け、日付、件名、時刻、通知時刻を確認して「2件を確定」を押します。翌日の予定は「予定」→「翌日」で確認できます。
+
+既定の接続先は `OLLAMA_URL=http://ollama:11434`、モデルは `OLLAMA_MODEL=qwen3:0.6b`、応答待ち時間は `OLLAMA_TIMEOUT=45`（秒）です。ルートの `.env` で変更した場合は、再度 `docker compose --profile ai up -d` を実行してください。別のモデルは同じ名前で事前に取得します。接続先にはローカルの Ollama を指定してください。外部 AI への自動切り替えはありません。
+
+解析に失敗したときは、入力を残したまま再試行または手動追加ができます。`docker compose --profile ai ps` と `docker compose exec ollama ollama list` で起動状態とモデル名を確認してください。
+
 ### Django と SQLite の確認
 
 `backend` は Python 3.13 と Django 5.2 を使います。起動時に未適用のマイグレーションを実行し、初回にデモ用の利用者を1人作成します。予定は空の状態から始まります。認証は未実装なので、ローカル環境で架空データを使ってください。
@@ -64,7 +82,7 @@ docker compose exec backend python manage.py migrate
 | 型チェック | `docker compose exec frontend npm run check` |
 | 型チェックとビルド | `docker compose exec frontend npm run build` |
 | ビルド後にオフライン用 HTML を生成 | `docker compose exec frontend node scripts/preview.mjs` |
-| Vue と Django の停止・コンテナ削除 | `docker compose down` |
+| Vue、Django、Ollama の停止・コンテナ削除 | `docker compose --profile ai down` |
 | 専用の Colima 仮想マシンも停止 | `colima stop hishochan` |
 
 生成した HTML は `HishoChan/dist/hisho-step1.html` に出力されます。画面の操作例とコードの読み方は [試作版のガイド](HishoChan/README.md) にまとめています。

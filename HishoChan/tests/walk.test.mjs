@@ -306,3 +306,89 @@ test('保存成功後に一覧取得だけ失敗したら、変更を再送せ�
   assert.equal(writes, 1)
   assert.deepEqual(tasks.confirmed.value, [updated])
 })
+
+test('会話の訂正は全件を再提示し、承認したときだけ保存する', async () => {
+  const writes = []
+  const tasks = useTasks([stored], {
+    proposeText: async (text, _, draft) => ({
+      kind: 'proposal', message: text, changes: draft ? [moveWalk('08:45'), draft[1]] : [moveWalk('08:30'), addLaundry()]
+    }),
+    prepare: changes => async () => { writes.push(changes) }
+  })
+  tasks.input.value = '散歩を8時半に変更。洗濯も追加'
+  await tasks.ask(day)
+  const id = tasks.draft.value.id
+  tasks.input.value = 'はい、でも散歩を8時45分に変更'
+  assert.equal(await tasks.accept(id), false)
+  await tasks.ask(day)
+  assert.equal(await tasks.accept(id), false)
+  assert.deepEqual(writes, [])
+  assert.equal(await tasks.accept(tasks.draft.value.id), true)
+  assert.deepEqual(writes, [[moveWalk('08:45'), addLaundry()]])
+  assert.equal(tasks.draft.value, null)
+})
+
+test('聞き返しの文脈を次の入力にだけ渡し、却下後は残さない', async () => {
+  const history = []
+  const tasks = useTasks([], {
+    proposeText: async (text, context) => {
+      history.push(context)
+      return context ? { kind: 'proposal', message: '翌日10時', changes: [addLaundry()] }
+        : { kind: 'question', message: '何時にお知らせしますか？' }
+    }
+  })
+  tasks.input.value = '明日洗濯を通知して'
+  await tasks.ask(day)
+  assert.equal(tasks.draft.value, null)
+  tasks.input.value = '10時'
+  await tasks.ask(day)
+  assert.equal(JSON.parse(history[1]).text, '明日洗濯を通知して')
+  tasks.reject(tasks.draft.value.id)
+  tasks.input.value = '別の相談'
+  await tasks.ask(day)
+  assert.equal(history[2], undefined)
+  assert.deepEqual(tasks.confirmed.value, [])
+})
+
+test('AI停止時は入力と元の案を残し、訂正中の古い案は確定できない', async () => {
+  const tasks = useTasks([stored], { proposeText: async () => { throw new Error() } })
+  const id = tasks.propose([moveWalk('08:30')])
+  tasks.input.value = '散歩は8時45分に'
+  await tasks.ask(day)
+  assert.equal(tasks.input.value, '散歩は8時45分に')
+  assert.equal(tasks.failed.value, true)
+  tasks.input.value = ''
+  assert.equal(await tasks.accept(id), false)
+  assert.equal(tasks.draft.value.id, id)
+  assert.equal(tasks.reject(id), true)
+  assert.deepEqual(tasks.confirmed.value, [stored])
+})
+
+test('中止した解析の応答が遅れても、新しい案を上書きしない', async () => {
+  const pending = Promise.withResolvers()
+  const tasks = useTasks([], {
+    proposeText: async text => text === '古い入力' ? pending.promise
+      : { kind: 'proposal', message: '最新案', changes: [addLaundry()] }
+  })
+  tasks.input.value = '古い入力'
+  const first = tasks.ask(day)
+  tasks.cancelRequest()
+  tasks.input.value = '新しい入力'
+  await tasks.ask(day)
+  pending.resolve({ kind: 'answer', message: '古い答え' })
+  await first
+  assert.equal(tasks.draft.value.message, '最新案')
+  assert.equal(tasks.reply.value, '')
+  assert.equal(tasks.thinking.value, false)
+})
+
+test('開始15分前の通知案は変更後の時刻に追従し、確定済みの通知は変更しない', () => {
+  const tasks = useTasks([{ ...stored, notice_time: '07:45', reminderRule: { mode: 'before', lead_min: 15 } }])
+  const add = { ...addLaundry(), reminder: { mode: 'absolute', notify_at: '2026-12-28T00:10:00Z' } }
+  tasks.propose([moveWalk('08:30'), add])
+  const { rows } = schedule(tasks)
+  assert.equal(rows[0].task.notice_time, '07:45')
+  assert.equal(rows[0].proposed.notice_time, '08:15')
+  assert.equal(rows[1].task.notice_time, '09:10')
+  assert.deepEqual(tasks.draft.value.changes[1], add)
+})

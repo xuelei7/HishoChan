@@ -26,3 +26,7 @@ LANGUAGE_CODE = "ja"
 TIME_ZONE = "Asia/Tokyo"
 USE_TZ = True
 CSRF_FAILURE_VIEW = "planner.views.csrf_failure"
+
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://ollama:11434")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:0.6b")
+OLLAMA_TIMEOUT = float(os.environ.get("OLLAMA_TIMEOUT", "45"))

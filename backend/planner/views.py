@@ -8,7 +8,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_POST, require_safe
 
-from . import changes, validation
+from . import changes, proposals, validation
 from .models import Delivery, OperationReceipt, Task
 from .validation import ApiError
 
@@ -118,6 +118,17 @@ def operation(request, operation_id):
     if not receipt:
         changes.not_found()
     return receipt_data(receipt)
+
+
+@require_POST
+@api
+def proposal(request):
+    if request.content_type != "application/json" or len(request.body) > 32768:
+        raise ApiError(400, "bad_request", "入力形式または文字数を確認してください。")
+    try:
+        return proposals.propose(DEMO_OWNER, json.loads(request.body))
+    except (ValueError, RecursionError, OverflowError):
+        raise ApiError(400, "bad_request", "入力形式を確認してください。") from None
 
 
 @require_POST

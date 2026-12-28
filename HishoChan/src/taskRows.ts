@@ -7,6 +7,17 @@ export interface TaskRow {
   proposed?: TaskFields
 }
 
+// 通知条件は送信用の案に残し、予定バー用のコピーだけに表示時刻を付ける。
+function previewFields(fields: TaskFields, rule: Task['reminderRule']) {
+  if (rule?.mode === 'absolute') fields.notice_time = japanDateTime(new Date(rule.notify_at)).slice(11)
+  else if (rule && fields.start_time) {
+    const start = Date.parse(fields.planned_on + 'T' + fields.start_time + '+09:00')
+    const minutes = rule.mode === 'before' ? rule.lead_min : 0
+    fields.notice_time = japanDateTime(new Date(start - minutes * 60000)).slice(11)
+  }
+  return fields
+}
+
 // 変更案は元の時刻の位置に重ね、追加案だけを新しい行にする。
 export function taskRows(confirmed: readonly Task[], draft: Draft | null, day: string) {
   const rows: TaskRow[] = confirmed
@@ -19,7 +30,7 @@ export function taskRows(confirmed: readonly Task[], draft: Draft | null, day: s
       if (change.action === 'create') {
         if (change.fields.planned_on === day) {
           rows.push({
-            key: `draft-${draft.id}-${index}`, task: change.fields, pending: 'create'
+            key: `draft-${draft.id}-${index}`, task: previewFields({ ...change.fields }, change.reminder), pending: 'create'
           })
         }
         return
@@ -27,7 +38,10 @@ export function taskRows(confirmed: readonly Task[], draft: Draft | null, day: s
       const row = rows.find(row => row.key === change.task_id)
       if (!row) return
       row.pending = change.action
-      if (change.action === 'update') row.proposed = { ...row.task, ...change.fields }
+      if (change.action === 'update') {
+        const rule = change.reminder ?? ('reminderRule' in row.task ? row.task.reminderRule : undefined)
+        row.proposed = previewFields({ ...row.task, ...change.fields }, rule)
+      }
     })
   }
 

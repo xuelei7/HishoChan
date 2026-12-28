@@ -79,3 +79,10 @@ test('再読み込み後は操作IDから照会だけ行い、異なる結果な
   assert.equal(pendingId(), null)
   assert.deepEqual(fetch.mock.calls.map(c => c.arguments[1].method), ['POST', 'GET', 'GET', 'GET'])
 })
+
+test('AI案が別の日を対象にしても、提案時の版と開始基準の通知を保存する', () => {
+  const change = { action: 'update', task_id: 24, version: 2, revision: 1,
+    fields: { start_time: '14:00' }, reminder: { mode: 'before', lead_min: 15 } }
+  assert.deepEqual(encodeChange(change, []), change)
+  assert.deepEqual(encodeChange(change, [{ task_id: 24, version: 3, revision: 2 }]), change)
+})

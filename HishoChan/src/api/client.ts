@@ -1,6 +1,6 @@
-import type { Task, Change } from '../useWalk'
+import type { Task, Change, Proposal } from '../useWalk'
 
-type Rule = { mode: 'absolute'; notify_at: string } | { mode: 'start' } | { mode: 'before'; lead_min: number }
+export type Rule = { mode: 'absolute'; notify_at: string } | { mode: 'start' } | { mode: 'before'; lead_min: number }
 interface ApiTask {
   task_id: number
   version: number
@@ -44,14 +44,17 @@ export function decodeTask(item: ApiTask): Task {
   }
   return {
     ...fields, task_id, version, status, revision: reminder?.revision ?? null,
+    reminderRule: reminder && reminder.state !== 'off' ? reminder.rule : undefined,
     notice_time: noticeTime(item), icon: Object.hasOwn(icons, fields.title) ? icons[fields.title] : undefined,
   }
 }
 
 export function encodeChange(change: Change, tasks: readonly Task[]) {
   const task = change.action === 'create' ? undefined : tasks.find(t => t.task_id === change.task_id)
-  if (change.action !== 'create' && !task?.version) throw new Error('最新の予定を取得してください。')
-  const target = task ? { task_id: task.task_id, version: task.version, revision: task.revision } : {}
+  // 別の日の提案にもAPIが照合した版を使い、表示中の予定で上書きしない。
+  const source = 'version' in change ? change : task
+  if (change.action !== 'create' && !source?.version) throw new Error('最新の予定を取得してください。')
+  const target = source ? { task_id: source.task_id, version: source.version, revision: source.revision } : {}
   const entry = { action: change.action, ...target }
   if (!('fields' in change)) return entry
   const { icon, notice_time, ...fields } = change.fields
@@ -59,8 +62,9 @@ export function encodeChange(change: Change, tasks: readonly Task[]) {
   const day = fields.planned_on ?? task?.planned_on
   const changed = notice_time !== undefined &&
     (notice_time !== (task?.notice_time ?? null) || (notice_time && task?.planned_on !== day))
-  const reminder = !changed ? undefined : notice_time
-    ? { mode: 'absolute', notify_at: utc(day + 'T' + notice_time + '+09:00') } : null
+  const reminder = change.reminder ?? (!changed ? undefined : notice_time
+    ? { mode: 'absolute', notify_at: utc(day + 'T' + notice_time + '+09:00') } : null)
+  if (!Object.keys(fields).length) return { ...entry, reminder }
   return { ...entry, fields, reminder }
 }
 
@@ -73,18 +77,36 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path: string, body?: string) {
+async function request(path: string, body?: string, signal?: AbortSignal) {
   const token = document.cookie.split('; ').find(c => c.startsWith('csrftoken='))?.slice('csrftoken='.length)
   const response = await fetch('/api/v1/' + path, {
     method: body ? 'POST' : 'GET', body, cache: 'no-store',
     headers: body ? { 'Content-Type': 'application/json', 'X-CSRFToken': token ?? '' } : {},
-    signal: AbortSignal.timeout(10000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(10000),
   })
   const data = await response.json().catch(() => null)
   if (!response.ok) {
     throw new ApiError(data?.message || '通信に失敗しました。', response.status)
   }
   return data
+}
+
+export async function proposeText(text: string, context: string | undefined, draft: readonly Change[] | undefined,
+  base: readonly Task[], signal: AbortSignal): Promise<Proposal> {
+  const body = JSON.stringify({ text, context, draft: draft?.map(change => encodeChange(change, base)) })
+  const data = await request('proposals/', body, signal)
+  if (typeof data?.message !== 'string' || !data.message.trim()) throw new Error()
+  if (data.kind === 'question' || data.kind === 'answer') return { kind: data.kind, message: data.message }
+  if (data.kind !== 'proposal' || !Array.isArray(data.changes) || !data.changes.length) throw new Error()
+  const changes = data.changes.map((change: Change) => {
+    if (!['create', 'update', 'complete', 'delete'].includes(change.action)) throw new Error()
+    if (change.action !== 'create' && (!('version' in change) || !Number.isSafeInteger(change.version)
+      || !Number.isSafeInteger(change.task_id))) throw new Error()
+    if (change.action === 'create' && (!change.fields?.title || !change.fields.planned_on)) throw new Error()
+    if (change.action === 'update' && !change.fields) return { ...change, fields: {} }
+    return change
+  })
+  return { kind: 'proposal', changes, message: data.message }
 }
 
 export async function list(day: string): Promise<Task[]> {

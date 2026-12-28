@@ -1,4 +1,5 @@
 import { readonly, ref } from 'vue'
+import type { Rule } from './api/client'
 
 export interface TaskFields {
   title: string
@@ -11,25 +12,32 @@ export interface TaskFields {
 }
 
 export interface Task extends TaskFields {
+  reminderRule?: Rule
   version?: number
   revision?: number | null
   task_id: number
   status: 'open' | 'done'
 }
 
+type Target = { task_id: number; version?: number; revision?: number | null }
 export type Change =
-  | { action: 'create'; fields: TaskFields }
-  | { action: 'update'; task_id: number; fields: Partial<TaskFields> }
-  | { action: 'complete'; task_id: number }
-  | { action: 'reopen'; task_id: number }
-  | { action: 'delete'; task_id: number }
+  | { action: 'create'; fields: TaskFields; reminder?: Rule }
+  | (Target & { action: 'update'; fields: Partial<TaskFields>; reminder?: Rule })
+  | (Target & { action: 'complete' })
+  | (Target & { action: 'reopen' })
+  | (Target & { action: 'delete' })
+
+export type Proposal =
+  | { kind: 'proposal'; message: string; changes: Change[] }
+  | { kind: 'question' | 'answer'; message: string }
 
 export interface Draft {
   id: number
   changes: readonly Change[]
+  message?: string
 }
 
-type Remote = Pick<typeof import('./api/client'), 'list' | 'prepare' | 'pendingId' | 'recover'>
+type Remote = Pick<typeof import('./api/client'), 'list' | 'prepare' | 'pendingId' | 'recover' | 'proposeText'>
 
 export function useTasks(initial: readonly Task[], remote?: Remote) {
   if (initial.some(task => !Number.isSafeInteger(task.task_id) || task.task_id < 1)) {
@@ -55,6 +63,57 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
   let days: string[] = []
   let retryWrite: (() => Promise<boolean>) | undefined
   let proposalBase: readonly Task[] = []
+  const input = ref('')
+  const reply = ref('')
+  const thinking = ref(false)
+  const needsReply = ref(false)
+  const failed = ref(false)
+  let request: AbortController | undefined
+  let context: string | undefined
+
+  function cancelRequest() {
+    request?.abort()
+    request = undefined
+    thinking.value = false
+  }
+
+  function clearConversation() {
+    cancelRequest()
+    context = undefined
+    input.value = reply.value = ''
+    failed.value = needsReply.value = false
+  }
+
+  async function ask(today: string) {
+    const text = input.value.trim()
+    if (!remote || !text || thinking.value || saving.value || uncertain.value) return
+    const id = draft.value?.id
+    const controller = new AbortController()
+    request = controller
+    thinking.value = needsReply.value = true
+    failed.value = false
+    reply.value = ''
+    try {
+      const result = await remote.proposeText(text, context, draft.value?.changes, proposalBase, controller.signal)
+      if (controller.signal.aborted || input.value.trim() !== text || id !== draft.value?.id) return
+      if (result.kind === 'proposal') {
+        if (!propose(result.changes, result.message)) return
+        clearConversation()
+      } else {
+        reply.value = result.message
+        input.value = ''
+        needsReply.value = result.kind === 'question'
+        context = needsReply.value ? JSON.stringify({ day: today, text, question: result.message }) : undefined
+      }
+    } catch (failure) {
+      if (controller.signal.aborted) return
+      failed.value = true
+      reply.value = failure instanceof Error && 'status' in failure ? failure.message :
+        'AIに接続できません。接続を確認してもう一度お試しください。'
+    } finally {
+      if (request === controller) cancelRequest()
+    }
+  }
 
   // 今日と選択日をまとめて置き換え、古い応答で保存後の一覧を巻き戻さない。
   async function load(dates = days) {
@@ -109,7 +168,12 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
         await send()
         uncertain.value = false
         retryWrite = undefined
-        if (draftId && draft.value?.id === draftId) draft.value = null
+        if (draftId && draft.value?.id === draftId) {
+          const fromText = !!draft.value.message
+          draft.value = null
+          clearConversation()
+          if (fromText) reply.value = '確認した内容を保存しました。'
+        }
         if (!await load()) loadError.value = '保存済みです。最新の予定を取得できません。'
         return true
       } catch (failure) {
@@ -143,14 +207,15 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
   }
 
   // 訂正時も、確認対象の全件を新しい案として提示する。
-  function propose(changes: readonly Change[]) {
+  function propose(changes: readonly Change[], message?: string) {
     if (saving.value || uncertain.value) return
     if (!changes.length) throw new Error('変更がありません')
     const targets = new Set<number>()
     for (const change of changes) {
       if (change.action === 'create') continue
       const id = change.task_id
-      if (!confirmed.value.some(task => task.task_id === id)) throw new Error('対象の予定がありません')
+      if (!(remote && message && change.version) && !confirmed.value.some(task => task.task_id === id))
+        throw new Error('対象の予定がありません')
       if (targets.has(id)) throw new Error('同じ予定に複数の変更があります')
       targets.add(id)
     }
@@ -161,7 +226,7 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
       return copy
     })
     if (!draft.value) proposalBase = confirmed.value
-    draft.value = { id: ++lastDraftId, changes: snapshot }
+    draft.value = { id: ++lastDraftId, changes: snapshot, message }
     return lastDraftId
   }
 
@@ -199,6 +264,7 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
   }
 
   function accept(id: number) {
+    if (needsReply.value || input.value.trim()) return false
     if (!draft.value || draft.value.id !== id) return false
     if (remote) return persist(draft.value.changes, id)
     applyChanges(draft.value.changes)
@@ -209,7 +275,10 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
   function reject(id: number) {
     if (saving.value || uncertain.value) return false
     if (!draft.value || draft.value.id !== id) return false
+    const fromText = !!draft.value.message
     draft.value = null
+    clearConversation()
+    if (fromText) reply.value = '案を取り消しました。予定は変更していません。'
     error.value = ''
     conflict.value = false
     return true
@@ -223,5 +292,6 @@ export function useTasks(initial: readonly Task[], remote?: Remote) {
   return {
     confirmed: readonly(confirmed), draft: readonly(draft), propose, accept, reject, save, reset,
     load, persist, loading, saving, restoring, error, loadError, uncertain, conflict, retry, restore,
+    input, reply, thinking, needsReply, failed, ask, clearConversation, cancelRequest,
   }
 }

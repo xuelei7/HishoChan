@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { useTasks, Change, Task } from './useWalk'
 import { laundry, morningId } from './demoTasks'
 import { displayTime, taskRows, timeLabels } from './taskRows'
@@ -9,6 +9,9 @@ import ScheduleBar from './ScheduleBar.vue'
 const props = defineProps<{ tasks: ReturnType<typeof useTasks>; today: string; time: string; offline: boolean }>()
 defineEmits<{ edit: [day: string, task?: Task]; toggle: [task: Task]; reset: []; examples: [] }>()
 const { confirmed, draft, propose, accept, reject } = props.tasks
+const { input, reply, needsReply, clearConversation } = props.tasks
+onBeforeUnmount(props.tasks.cancelRequest)
+watch(() => props.today, clearConversation)
 const schedule = computed(() => taskRows(confirmed.value, draft.value, props.today))
 const labels = computed(() => timeLabels(schedule.value.rows, props.time))
 const morning = computed(() => {
@@ -40,6 +43,7 @@ const withLaundry = computed(() => draft.value?.changes.some(change => change.ac
 
 function proposeWalk(time: string, includeLaundry: boolean) {
   if (!canPropose.value || typeof morning.value?.key !== 'number') return
+  clearConversation()
   const changes: Change[] = [
     { action: 'update', task_id: morning.value.key, fields: { start_time: time } }
   ]
@@ -48,6 +52,11 @@ function proposeWalk(time: string, includeLaundry: boolean) {
 }
 
 async function decide(id: number, approved: boolean) {
+  if (draft.value?.message) {
+    if (approved) await accept(id)
+    else reject(id)
+    return
+  }
   const target = morning.value?.key
   if (typeof target !== 'number') {
     reject(id)
@@ -58,16 +67,32 @@ async function decide(id: number, approved: boolean) {
     result.value = { target, status: approved ? 'accepted' : 'rejected', withLaundry: addedLaundry }
   }
 }
+
+function submit() {
+  const text = input.value.trim().replace(/[。！!]+$/, '')
+  const id = draft.value?.id
+  if (id && /^(いいえ|やめて|却下|取り消し|キャンセル)$/.test(text)) {
+    decide(id, false)
+  } else if (/^(はい|うん|確定|それでお願い|この案で確定)$/.test(text)) {
+    input.value = ''
+    if (id && !needsReply.value && !reply.value) decide(id, true)
+    else reply.value = '確定する内容を確認して、確定ボタンを押してください。'
+  } else if (/^(もう一度|たぶん)$/.test(text)) {
+    input.value = ''
+  } else {
+    props.tasks.ask(props.today)
+  }
+}
 </script>
 
 <template>
   <main class="home">
-    <ConversationPanel :confirmed="displayTime(morning?.task.start_time ?? null)"
+    <ConversationPanel :tasks :confirmed="displayTime(morning?.task.start_time ?? null)"
       :draft-id="draft?.id" :proposed="morning?.proposed?.start_time"
       :with-laundry :laundry-time="displayTime(wash.start_time)" :result="result?.status ?? null"
       :can-propose="!!canPropose" :summary :offline :empty="!schedule.count && !tasks.loading.value"
       @examples="$emit('examples')"
-      @propose="proposeWalk" @decide="decide" @reset="$emit('reset')" @add="$emit('edit', today)" />
+      @submit="submit" @propose="proposeWalk" @decide="decide" @reset="$emit('reset')" @add="$emit('edit', today)" />
     <ScheduleBar v-bind="schedule" :labels @edit="$emit('edit', today, $event)"
       @toggle="$emit('toggle', $event)" />
   </main>
