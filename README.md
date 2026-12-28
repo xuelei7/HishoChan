@@ -58,6 +58,7 @@ Vite のログに `ready` が出たら [http://127.0.0.1:5173/](http://127.0.0.1
 | [API設計](docs/03-detailed-design/04-api-design.md) | VueとDjangoの通信例、承認・再送・通知の扱いと[OpenAPI仕様](docs/03-detailed-design/04-openapi.yaml) |
 | [フロントエンド詳細設計](docs/03-detailed-design/05-frontend-design.md) | Vueの画面構成、タスクと変更案の共有、API通信、音声と通知への対応 |
 | [バックエンド詳細設計](docs/03-detailed-design/06-backend-design.md) | Djangoの構成、タスクの一括保存、通知予約の作成と配信、障害時の復旧 |
+| [AIエージェント設計](docs/03-detailed-design/07-ai-agent-design.md) | 日本語からのタスク抽出、追加質問と訂正、承認の境界、[抽出結果のJSON Schema](docs/03-detailed-design/07-extraction.schema.json) |
 | [HishoChan/src/](HishoChan/src/) | Vue 3 と TypeScript のソースコード |
 | [HishoChan/tests/](HishoChan/tests/) | 予定変更の単体テスト |
 | [compose.yaml](compose.yaml) | Vue 開発コンテナの起動設定 |
