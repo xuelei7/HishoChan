@@ -1,0 +1,102 @@
+openapi: 3.1.0
+info:
+  title: 秘書ちゃん 通知API案（未実装）
+  version: 0.1.0
+  description: Phase 3.4 の設計案。認証前はローカルの架空データだけを対象にする。
+servers:
+  - url: /api/v1
+paths:
+  /push-subscription/:
+    put:
+      operationId: putSubscription
+      summary: 本人のブラウザの購読情報を登録または更新する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [endpoint, p256dh, auth]
+              properties:
+                endpoint: {type: string, format: uri, pattern: '^https://'}
+                p256dh: {type: string, minLength: 1}
+                auth: {type: string, minLength: 1}
+      responses:
+        '204': {description: 登録済み}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: removeSubscription
+      summary: 本人の購読だけを解除する
+      responses:
+        '204': {description: 登録なしの場合も同じ応答}
+        default: {$ref: '#/components/responses/Error'}
+  /deliveries/claim/:
+    post:
+      operationId: claimDelivery
+      summary: 前面のタブが受け取れる通知を最大1件取得する
+      responses:
+        '200': {$ref: '#/components/responses/CurrentDelivery'}
+        '204': {description: 今受け取れる通知なし}
+        default: {$ref: '#/components/responses/Error'}
+  /deliveries/{delivery_id}/:
+    get:
+      operationId: getDelivery
+      summary: 通知を開いたときに対象タスクと予約の有効性を確認する
+      parameters:
+        - {$ref: '#/components/parameters/DeliveryId'}
+      responses:
+        '200': {$ref: '#/components/responses/CurrentDelivery'}
+        '410': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /deliveries/{delivery_id}/receipt/:
+    put:
+      operationId: recordReceipt
+      summary: 前面またはService Workerで通知を受信したことを記録する
+      parameters:
+        - {$ref: '#/components/parameters/DeliveryId'}
+      responses:
+        '204': {description: 初回の受信報告時刻を保持する}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  parameters:
+    DeliveryId:
+      name: delivery_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    Error:
+      description: エラー。会話本文や購読情報は含めない
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    CurrentDelivery:
+      description: 現在有効な通知
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Delivery'}
+  schemas:
+    PositiveInt: {type: integer, minimum: 1}
+    Instant: {type: string, format: date-time, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'}
+    Delivery:
+      type: object
+      additionalProperties: false
+      required: [delivery_id, task_id, version, revision, stage, reason, due_at, message]
+      properties:
+        delivery_id: {type: string, format: uuid}
+        task_id: {$ref: '#/components/schemas/PositiveInt'}
+        version: {$ref: '#/components/schemas/PositiveInt'}
+        revision: {$ref: '#/components/schemas/PositiveInt'}
+        stage: {enum: [normal, important]}
+        reason: {enum: [start, grace, before, absolute, snooze]}
+        due_at: {$ref: '#/components/schemas/Instant'}
+        message: {type: string, minLength: 1}
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: {enum: [bad_request, unauthenticated, forbidden, not_found, version_conflict, operation_mismatch, stale_delivery, invalid_change, ai_unavailable, unavailable, internal_error]}
+        message: {type: string, minLength: 1}
+        index: {type: integer, minimum: 0}

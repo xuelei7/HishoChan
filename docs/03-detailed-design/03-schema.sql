@@ -1,4 +1,4 @@
--- Phase 3.3 の設計検証用。空の SQLite に読み込む。Django のマイグレーションは別途作成する。
+-- Phase 3.3 の設計検証用。空の SQLite に読み込む。運用 DB には適用しない。実装は backend/planner/migrations/ を参照。
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE user_profile (

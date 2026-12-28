@@ -1,5 +1,7 @@
 # 秘書ちゃん｜Phase 3.6 バックエンド詳細設計
 
+> [Phase 4.6 の実装状況](../README.md)　現在の経路は [config/urls.py](../../backend/config/urls.py) と [OpenAPI](04-openapi.yaml) を参照。設定と提案も実装済み。以下の worker、通知配信、購読は今後の設計案。
+
 **初稿 v0.1・レビュー用**　Djangoで本人のタスクを管理し、承認した内容をSQLiteに保存する。Phase 4.3 では[開発環境](../../compose.yaml)にDjango、[6モデルとDB制約](../../backend/planner/models.py)、マイグレーション、接続確認用の `/health/` を追加した。Phase 4.4 で[予定API](../../backend/planner/views.py)と[一括保存](../../backend/planner/changes.py)を実装した。通知管理コマンドは今後の実装対象とする。
 
 例として、同名の「資料確認」が朝（ID 101）と夕方（ID 103）にあるとする。朝の開始時刻を8:00から8:30へ変更するとき、Djangoは次の順に処理する。
@@ -32,7 +34,11 @@ flowchart TB
     Claim -->|確保した経路だけ| Send["前面への応答 または Push送信"]
 ```
 
-### ディレクトリ案
+### 現行版の配置
+
+`config/urls.py` が [views.py](../../backend/planner/views.py) に要求を渡す。`planner/` 直下の `japanese.py` と `proposals.py` が日本語の解析と提案を担当し、`integrations/ollama.py` がモデルを呼ぶ。承認後は `changes.py` が保存する。`validation.py` は提案と確定で共用する。
+
+### 将来のディレクトリ案
 
 ```text
 backend/
@@ -80,7 +86,7 @@ backend/
 
 ## 3. APIから処理への対応
 
-[OpenAPI仕様](04-openapi.yaml)の操作名を使う。エラーは[API設計の共通形式](04-api-design.md)に揃え、複数件の入力エラーには該当する位置を0始まりの `index` で添える。
+[現行のOpenAPI](04-openapi.yaml)と[通知API案](04-notifications-planned.yaml)の操作名を使う。エラーは[API設計の共通形式](04-api-design.md)に揃え、複数件の入力エラーには該当する位置を0始まりの `index` で添える。
 
 | 操作名 | 担当 | 実行内容 |
 |---|---|---|

@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: 秘書ちゃん API
-  version: 0.1.0
-  description: Phase 3.4 の設計案。認証前はローカルの架空データだけを対象にする。
+  version: 0.4.6
+  description: Phase 4.6。デモ利用者を共有する。GET /tasks/ または /settings/ で取得した Cookie と X-CSRFToken を更新時に送る。
 servers:
   - url: /api/v1
 paths:
@@ -121,65 +121,7 @@ paths:
       responses:
         '204': {description: 設定反映済み}
         default: {$ref: '#/components/responses/Error'}
-  /push-subscription/:
-    put:
-      operationId: putSubscription
-      summary: 本人のブラウザの購読情報を登録または更新する
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [endpoint, p256dh, auth]
-              properties:
-                endpoint: {type: string, format: uri, pattern: '^https://'}
-                p256dh: {type: string, minLength: 1}
-                auth: {type: string, minLength: 1}
-      responses:
-        '204': {description: 登録済み}
-        default: {$ref: '#/components/responses/Error'}
-    delete:
-      operationId: removeSubscription
-      summary: 本人の購読だけを解除する
-      responses:
-        '204': {description: 登録なしの場合も同じ応答}
-        default: {$ref: '#/components/responses/Error'}
-  /deliveries/claim/:
-    post:
-      operationId: claimDelivery
-      summary: 前面のタブが受け取れる通知を最大1件取得する
-      responses:
-        '200': {$ref: '#/components/responses/CurrentDelivery'}
-        '204': {description: 今受け取れる通知なし}
-        default: {$ref: '#/components/responses/Error'}
-  /deliveries/{delivery_id}/:
-    get:
-      operationId: getDelivery
-      summary: 通知を開いたときに対象タスクと予約の有効性を確認する
-      parameters:
-        - {$ref: '#/components/parameters/DeliveryId'}
-      responses:
-        '200': {$ref: '#/components/responses/CurrentDelivery'}
-        '410': {$ref: '#/components/responses/Error'}
-        default: {$ref: '#/components/responses/Error'}
-  /deliveries/{delivery_id}/receipt/:
-    put:
-      operationId: recordReceipt
-      summary: 前面またはService Workerで通知を受信したことを記録する
-      parameters:
-        - {$ref: '#/components/parameters/DeliveryId'}
-      responses:
-        '204': {description: 初回の受信報告時刻を保持する}
-        default: {$ref: '#/components/responses/Error'}
 components:
-  parameters:
-    DeliveryId:
-      name: delivery_id
-      in: path
-      required: true
-      schema: {type: string, format: uuid}
   responses:
     Error:
       description: エラー。会話本文や購読情報は含めない
@@ -191,11 +133,6 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Receipt'}
-    CurrentDelivery:
-      description: 現在有効な通知
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/Delivery'}
   schemas:
     PositiveInt: {type: integer, minimum: 1}
     Instant: {type: string, format: date-time, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'}
@@ -300,38 +237,19 @@ components:
             task_id: {$ref: '#/components/schemas/PositiveInt'}
             version: {$ref: '#/components/schemas/PositiveInt'}
             revision: {$ref: '#/components/schemas/Revision'}
-            delivery_id: {type: string, format: uuid}
-        - type: object
-          additionalProperties: false
-          required: [action, task_id, version, revision, until]
-          properties:
-            action: {const: snooze}
-            task_id: {$ref: '#/components/schemas/PositiveInt'}
-            version: {$ref: '#/components/schemas/PositiveInt'}
-            revision: {$ref: '#/components/schemas/PositiveInt'}
-            delivery_id: {type: string, format: uuid, description: 通知からの操作では必須。予定タブからの延期では省略}
-            until: {$ref: '#/components/schemas/Instant'}
-        - type: object
-          additionalProperties: false
-          required: [action, task_id, version, revision]
-          properties:
-            action: {const: retry_reminder}
-            task_id: {$ref: '#/components/schemas/PositiveInt'}
-            version: {$ref: '#/components/schemas/PositiveInt'}
-            revision: {$ref: '#/components/schemas/PositiveInt'}
     Changes:
       type: array
       minItems: 1
       items: {$ref: '#/components/schemas/Change'}
     ProposalInput:
+      description: 本文は32 KiBまで。1回の依頼は1〜6件。提案では再開・通知解除は扱わない。
       type: object
       additionalProperties: false
       required: [text]
       properties:
-        text: {type: string, pattern: '\S'}
-        draft: {$ref: '#/components/schemas/Changes'}
-        context: {type: string, minLength: 1, description: 追加質問に答えるための未解決の入力と質問}
-        delivery_id: {type: string, format: uuid}
+        text: {type: string, maxLength: 500, pattern: '\S'}
+        draft: {maxItems: 12, $ref: '#/components/schemas/Changes'}
+        context: {type: string, minLength: 1, maxLength: 2000, description: day・text・question を含むJSON文字列}
     Proposal:
       type: object
       additionalProperties: false
@@ -339,7 +257,7 @@ components:
       properties:
         kind: {enum: [proposal, question, answer]}
         message: {type: string, minLength: 1}
-        changes: {$ref: '#/components/schemas/Changes'}
+        changes: {maxItems: 12, $ref: '#/components/schemas/Changes'}
       if:
         properties:
           kind: {const: proposal}
@@ -372,26 +290,13 @@ components:
               task_id: {$ref: '#/components/schemas/PositiveInt'}
               version: {$ref: '#/components/schemas/PositiveInt'}
               revision: {$ref: '#/components/schemas/Revision'}
-              result: {enum: [created, updated, completed, reopened, deleted, snoozed, retry_requested]}
+              result: {enum: [created, updated, completed, reopened, deleted]}
               reminder_state: {enum: [pending, ready, error, 'off', null]}
-    Delivery:
-      type: object
-      additionalProperties: false
-      required: [delivery_id, task_id, version, revision, stage, reason, due_at, message]
-      properties:
-        delivery_id: {type: string, format: uuid}
-        task_id: {$ref: '#/components/schemas/PositiveInt'}
-        version: {$ref: '#/components/schemas/PositiveInt'}
-        revision: {$ref: '#/components/schemas/PositiveInt'}
-        stage: {enum: [normal, important]}
-        reason: {enum: [start, grace, before, absolute, snooze]}
-        due_at: {$ref: '#/components/schemas/Instant'}
-        message: {type: string, minLength: 1}
     Problem:
       type: object
       additionalProperties: false
       required: [code, message]
       properties:
-        code: {enum: [bad_request, unauthenticated, forbidden, not_found, version_conflict, operation_mismatch, stale_delivery, invalid_change, ai_unavailable, unavailable, internal_error]}
+        code: {enum: [bad_request, forbidden, not_found, version_conflict, operation_mismatch, invalid_change, ai_unavailable, unavailable]}
         message: {type: string, minLength: 1}
         index: {type: integer, minimum: 0}

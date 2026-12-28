@@ -1,5 +1,7 @@
 # 秘書ちゃん｜Phase 3.2 システムアーキテクチャ設計
 
+> [Phase 4.6 の実装状況](../README.md)　現行の構成は Vue、Django、SQLite と任意の Ollama。図中の通知監視・配信、Service Worker、ログインは今後の構成案。
+
 **初稿 v0.1・レビュー用**　対象は本人のPCとデスクトップ版Chrome 1ブラウザ。日本時間で動作を確認し、月額の追加費用は0円を目指す。
 
 朝に「散歩は8時半にして」と話したとき、画面にはすぐに変更案を出す。**本人が承認し、保存に成功するまで、8時の予定とその通知を維持する。** タブを閉じた後も、PC上の送信側が確定済みの予定を見て通知する。
@@ -8,7 +10,7 @@
 
 ## 1. 現在の試作と初版の構成案
 
-現在の[Compose設定](../../compose.yaml)では `frontend` と `backend` を起動する。Vue は [useWalk.ts](../../HishoChan/src/useWalk.ts) で確定済みの予定と変更案を分け、[HomeView.vue](../../HishoChan/src/HomeView.vue) が会話と予定表に同じ値を渡す。確定した変更を Django 経由で SQLite に保存し、再読み込み時に一覧を取得する。未確定の案はメモリだけに持つ。以下は初版の構成案。
+現在の[Compose設定](../../compose.yaml)では `frontend` と `backend` を起動する。`ai` プロファイルで `ollama` を追加する。音声の認識・読み上げはブラウザが担当し、Django には文字と必要な文脈だけを渡す。Vue は [useWalk.ts](../../HishoChan/src/useWalk.ts) で確定済みの予定と変更案を分け、[HomeView.vue](../../HishoChan/src/HomeView.vue) が会話と予定表に同じ値を渡す。確定した変更を Django 経由で SQLite に保存し、再読み込み時に一覧を取得する。未確定の案はメモリだけに持つ。以下は初版の構成案。
 
 ```mermaid
 flowchart TB

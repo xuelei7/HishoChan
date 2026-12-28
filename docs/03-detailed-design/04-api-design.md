@@ -1,6 +1,6 @@
 # 秘書ちゃん｜Phase 3.4 API設計
 
-**初稿 v0.1・レビュー用**　VueからDjangoに送る内容と、結果に応じた画面の動きを定める。全項目の型・必須条件は[OpenAPI仕様](04-openapi.yaml)にまとめた。
+**Phase 4.6**　[実装済みのOpenAPI](04-openapi.yaml)と[未実装の通知API案](04-notifications-planned.yaml)を分けて管理する。[実装状況](../README.md)も参照。
 
 Phase 4.4 では予定一覧、予定詳細、一括保存、操作結果照会の4本を実装した。認証導入まではローカルのデモ用利用者で動作する。一括保存は `create`、`update`、`complete`、`reopen`、`delete` に対応し、通知条件を保存する。通知配信や通知からの操作は今後実装する。
 
@@ -8,7 +8,7 @@ Phase 4.4 では予定一覧、予定詳細、一括保存、操作結果照会�
 
 [要件定義](../01-Requirements.md) ｜ [画面遷移](../02-basic-design/02-screen-transitions.md) ｜ [音声会話](../02-basic-design/04-voice-flow.md) ｜ [通知](../02-basic-design/05-notifications.md) ｜ [構成](02-system-architecture.md) ｜ [DB設計](03-database-design.md)
 
-Phase 4.5 で `POST /api/v1/proposals/` を実装した。入力は `text`（1～500文字）、任意の `draft`（提案中の変更）、`context`（基準日、直前の依頼と質問を `day`、`text`、`question` で表すJSON文字列）。通知への返答は未対応。応答は `proposal`、`question`、`answer` のいずれかで、保存は行わない。
+Phase 4.5 で `POST /api/v1/proposals/` を実装した。入力は `text`（1～500文字）、任意の `draft`（提案中の変更）、`context`（基準日、直前の依頼と質問を `day`、`text`、`question` で表すJSON文字列）。本文は32 KiBまで、1回に1〜6件の依頼、`draft` は指定時1〜12件、`context` は最大2,000文字。通知への返答は未対応。応答は `proposal`、`question`、`answer` のいずれかで、保存は行わない。
 
 ## 1. API一覧
 
@@ -19,10 +19,17 @@ Phase 4.5 で `POST /api/v1/proposals/` を実装した。入力は `text`（1�
 | ホーム・予定一覧 | `GET /tasks/?date=2026-12-29&status=all` | 200。本人の指定日のタスク。0件なら空配列 |
 | D01 詳細 | `GET /tasks/{task_id}/` | 200。最新のタスク、通知条件、予約状態 |
 | D02 提案・修正 | `POST /proposals/` | 200。変更案・追加質問・回答のいずれか。保存なし |
-| D01〜D03 確定 | `POST /task-changes/` | 200。タスクごとの確定結果を要求順に返す |
+| D01・D02 確定 | `POST /task-changes/` | 200。タスクごとの確定結果を要求順に返す |
 | 保存結果の確認 | `GET /operations/{operation_id}/` | 200。確定時と同じ結果 |
-| S04 設定確認 | `GET /settings/` | 200。集中モード・消音・購読の登録状態 |
-| S04 設定変更 | `PUT /settings/` | 204。集中モードと消音を両方指定して更新 |
+| 設定確認 | `GET /settings/` | 200。集中モード・消音・購読の登録状態 |
+| 設定変更 | `PUT /settings/` | 204。集中モードと消音を両方指定して更新 |
+
+Phase 4.6 では設定 API で消音を保存・復元する。独立した設定画面や集中モードによる配信制御は未実装。
+
+### 通知関連の計画（未実装）
+
+| 画面・用途 | メソッドとパス | 計画している結果 |
+|---|---|---|
 | S04 通知を有効化 | `PUT /push-subscription/` | 204。1ブラウザ分の購読を登録・更新 |
 | S04 通知を解除 | `DELETE /push-subscription/` | 204。購読だけを削除。解除済みでも同じ結果 |
 | 前面での定期確認 | `POST /deliveries/claim/` | 200。配信を引き受けた通知1件。対象なしなら204 |
@@ -31,7 +38,7 @@ Phase 4.5 で `POST /api/v1/proposals/` を実装した。入力は `text`（1�
 
 ### 共通の決まり
 
-- 利用者はDjango側で特定する。本文の `owner_id` は受け付けない。認証前はローカルの架空データに限定する。ログイン導入時は同一オリジンのセッションと更新時のCSRF検証を使う案とし、認証用APIは別途設計する。
+- 利用者はDjango側で特定する。本文の `owner_id` は受け付けない。認証前はローカルの架空データに限定する。現在も POST・PUT で CSRF を検証する。`GET /tasks/` または `GET /settings/` で Cookie を取得し、`X-CSRFToken` とともに送る。認証用APIは別途設計する。
 - `task_id` はDBの `task.id`。新規登録時にDjangoが採番する。`version` はタスクの版、`revision` は通知条件の版。どちらも1から始まり、通知条件を一度も作っていない場合は `revision: null` とする。無効化後も版は残る。
 - `date` と `planned_on` は日本の日付、`start_time` は日本時間の24時間表記。時刻未定は `null`。期限、延期先、配信日時などの絶対日時はUTCの秒単位で受け渡す。日本時間の12:45は同日03:45Zになる。
 - 一覧の `status` は `all`（既定）、`open`、`done`。削除済みを除外し、開始時刻順、同時刻はID順、時刻未定は最後にまとめる。ホームと予定タブは同じ取得結果を使う。
@@ -54,14 +61,14 @@ Phase 4.5 で `POST /api/v1/proposals/` を実装した。入力は `text`（1�
 ```json
 {
   "kind": "proposal",
-  "message": "朝の資料確認を8時から8時半に変更し、通知も8時半に移します。夕方の予定はそのままです。確定しますか？",
+  "message": "変更　2026-12-29 08:00　資料確認 → 2026-12-29 08:30　資料確認　通知 08:30",
   "changes": [
     {"action":"update","task_id":101,"version":2,"revision":1,"fields":{"start_time":"08:30"}}
   ]
 }
 ```
 
-Djangoは変更点・理由・通知予定時刻を `message` に含める。Vueは受け取った `changes` を `draft` として保持し、会話と予定表に同じ案を表示する。Djangoは本人の予定から対象ID・版を確認し、AIが返した候補を検証する。通知条件を省略したので「開始時に通知、猶予10分」という規則を保つ。
+Djangoは変更点・通知予定時刻を `message` に含める。Vueは受け取った `changes` を `draft` として保持し、会話と予定表に同じ案を表示する。Djangoは本人の予定から対象ID・版を確認し、AIが返した候補を検証する。通知条件を省略したので「開始時に通知、猶予10分」という規則を保つ。
 
 | 応答の `kind` | Vueの動作 |
 |---|---|
@@ -98,11 +105,11 @@ Djangoは変更点・理由・通知予定時刻を `message` に含める。Vue
 }
 ```
 
-`results` は操作結果テーブルの `result_json` に記録する。上の例ではタスク101の保存に成功し、通知は再計算中。103には書き込まない。Vueは案を消し、変更前後の対象日を再取得する。日付をまたぐ変更でも古い予定を残さない。通知の準備が終わるまで詳細または一覧で状態を確認する。
+`results` は操作結果テーブルの `result_json` に記録する。上の例ではタスク101の保存に成功し、通知条件は保存済み。103には書き込まない。Vueは案を消し、変更前後の対象日を再取得する。日付をまたぐ変更でも古い予定を残さない。通知時刻は保存済みの条件から計算して表示する。
 
 ### ③ 最新状態を確認する
 
-`GET /api/v1/tasks/101/` の応答例。通知管理コマンドが新しい予約を作成済みの状態。
+`GET /api/v1/tasks/101/` の応答例。現行版では条件の保存後も `pending` のままで、配信予定の `next_due_at` は `null`。
 
 ```json
 {
@@ -116,8 +123,8 @@ Djangoは変更点・理由・通知予定時刻を `message` に含める。Vue
   "status": "open",
   "completed_at": null,
   "reminder": {
-    "revision": 2, "state": "ready", "rule": {"mode":"start","grace_min":10},
-    "snoozed_until": null, "next_due_at": "2026-12-28T23:30:00Z", "resume_on_reopen": false
+    "revision": 2, "state": "pending", "rule": {"mode":"start","grace_min":10},
+    "snoozed_until": null, "next_due_at": null, "resume_on_reopen": false
   }
 }
 ```
@@ -130,16 +137,16 @@ Djangoは変更点・理由・通知予定時刻を `message` に含める。Vue
 |---|---|---|
 | `create` | `fields.title` と `fields.planned_on` が必須。通知が必要なら `reminder` を指定 | 新しいIDを返す。時刻未定は同じIDのまま後で編集可能 |
 | `update` | 変更する `fields` または `reminder`、もしくは両方 | 変更したタスクの版を進める。通知に影響する場合は予約も更新 |
-| `complete` | 完了するタスク。通知からの操作なら `delivery_id` を付ける | 完了日時を記録し、待機分を取り消す |
+| `complete` | 完了するタスク | 完了日時を記録し、待機分を取り消す |
 | `reopen` | 未完了に戻すタスク | 完了日時を消し、完了により停止した通知（`resume_on_reopen` が真）だけを再開する |
 | `delete` | 削除を再確認したタスク | 削除日時を記録し、一覧から除外。待機分を取り消す |
-| `snooze` | 未来の `until`。D03からなら `delivery_id` も指定 | 通知の版だけを進める。タスクの時刻・未完了状態を保つ |
-| `retry_reminder` | 通知条件が `error` のタスク | 同じ版のまま `pending` に戻す。タスクは再登録しない |
+| `snooze`（計画） | 未来の `until`。D03からなら `delivery_id` も指定 | 通知の版だけを進める。タスクの時刻・未完了状態を保つ |
+| `retry_reminder`（計画） | 通知条件が `error` のタスク | 同じ版のまま `pending` に戻す。タスクは再登録しない |
 
 - 新規以外は `task_id`、`version`、`revision` が必須。同じ要求内で既存IDを重複させない。変更内容は1件以上。すべて検証して一括保存し、1件でも競合すれば全件取り消す。
 - 新規時は省略した任意項目を `null`、`is_fixed` を `false` とする。更新時は省略した項目を維持し、空にできる項目だけ明示的な `null` で解除する。`reminder: null` は通知を無効にする。通知条件を指定するときは規則全体を送る。
 - 通知規則は開始時の `start`（猶予 `grace_min` は任意）、開始前の `before`（`lead_min` 必須）、指定日時の `absolute`（`notify_at` 必須）。開始時刻のないタスクに開始基準の通知を設定できない。希望時間帯の逆転や無効な組み合わせは拒否する。
-- `reminder_state` は未設定なら `null`、準備中は `pending`、予約作成済みは `ready`、作成失敗は `error`、無効は `off`。通知予約だけが失敗したときは「予定は保存済みです。通知を再設定してください」と表示する。
+- `reminder_state` は未設定なら `null`、準備中は `pending`、予約作成済みは `ready`、作成失敗は `error`、無効は `off`。現在は配信処理がなく、有効な条件を保存すると `pending` になる。将来、通知予約だけが失敗したときは「予定は保存済みです。通知を再設定してください」と表示する。
 
 ## 4. 通信断と競合
 
@@ -168,7 +175,7 @@ Djangoは変更点・理由・通知予定時刻を `message` に含める。Vue
 | 503 | `ai_unavailable` | 入力と案を残し、手動編集か提案の再試行を案内する |
 | 500・503 | `internal_error`・`unavailable` | 確定要求なら操作IDで照会する。結果が不明な間は保存成功を表示しない |
 
-## 5. 通知の受け取りと対応
+## 5. 通知の受け取りと対応（未実装）
 
 1. 前面のタブだけが `POST /deliveries/claim/` を定期的に呼ぶ。配信状態を更新するためPOSTを使う。APIとPush送信側は、最新版・未完了・時刻・延期先・集中状態を確認し、同じ通知を `waiting` から `sending` に更新できた一方だけが配信する。前面への引き渡し、またはPushサービスの受理を確認したら `accepted` とする。結果不明時は別経路で自動再送しない。
 2. Pushには通知IDだけを渡す。VueまたはService Workerが受信したら `PUT /deliveries/{delivery_id}/receipt/` で報告する。Djangoは初回の報告時刻を `received_at` に記録する。受信・表示・通知を閉じる操作ではタスクを完了しない。
