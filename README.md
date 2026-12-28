@@ -53,6 +53,7 @@ Vite のログに `ready` が出たら [http://127.0.0.1:5173/](http://127.0.0.1
 | [docs/](docs/) | 要件定義書と[開発ロードマップ](docs/RoadMap.md) |
 | [docs/02-basic-design/](docs/02-basic-design/) | 利用の流れ、画面、音声会話、通知の設計 |
 | [docs/03-detailed-design/01-tech-stack.md](docs/03-detailed-design/01-tech-stack.md) | 現在の開発環境と初版の技術構成案 |
+| [システムアーキテクチャ設計](docs/03-detailed-design/02-system-architecture.md) | 初版の構成案、予定の承認と保存、通知の配信と障害時の復旧 |
 | [HishoChan/src/](HishoChan/src/) | Vue 3 と TypeScript のソースコード |
 | [HishoChan/tests/](HishoChan/tests/) | 予定変更の単体テスト |
 | [compose.yaml](compose.yaml) | Vue 開発コンテナの起動設定 |
