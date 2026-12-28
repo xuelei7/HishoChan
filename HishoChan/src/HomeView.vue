@@ -1,43 +1,65 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useWalk } from './useWalk'
+import { computed, ref, watch } from 'vue'
+import type { useTasks, Change, Task } from './useWalk'
+import { laundry, morningId } from './demoTasks'
+import { displayTime, taskRows, timeLabels } from './taskRows'
 import ConversationPanel from './ConversationPanel.vue'
 import ScheduleBar from './ScheduleBar.vue'
 
-// 親が一度だけ呼び出し、会話と予定表に同じ時刻を渡す。
-const { confirmed, draft, propose, accept, reject } = useWalk()
-const result = ref<'accepted' | 'rejected' | null>(null)
-const nextTime = '8:30'
+const props = defineProps<{ tasks: ReturnType<typeof useTasks>; today: string; time: string }>()
+defineEmits<{ edit: [day: string, task?: Task]; toggle: [task: Task]; reset: [] }>()
+const { confirmed, draft, propose, accept, reject } = props.tasks
+const schedule = computed(() => taskRows(confirmed.value, draft.value, props.today))
+const labels = computed(() => timeLabels(schedule.value.rows, props.time))
+const morning = computed(() => schedule.value.rows.find(row => row.key === morningId))
+const canPropose = computed(() => {
+  const task = morning.value?.task
+  return task && 'status' in task && task.status === 'open' &&
+    task.title === 'きなこちゃんの散歩' && task.start_time === '08:00'
+})
+const summary = computed(() => {
+  const rows = schedule.value.rows
+  if (!rows.length) return '今日の予定はまだありません。'
+  const next = rows.find(row => typeof row.key === 'number' && labels.value.get(row.key) === '次')
+  if (next) return `次は${displayTime(next.task.start_time)}から「${next.task.title}」です。`
+  const open = rows.filter(row => 'status' in row.task && row.task.status === 'open')
+  return open.length ? `今日はあと${open.length}件の予定が残っています。` : '今日の予定はすべて完了しました！'
+})
+const result = ref<{ status: 'accepted' | 'rejected'; withLaundry: boolean } | null>(null)
+watch([confirmed, () => props.today], () => { result.value = null }, { flush: 'sync' })
+const wash = computed(() => laundry(props.today))
+const withLaundry = computed(() => draft.value?.changes.some(change => change.action === 'create')
+  ?? result.value?.withLaundry ?? false)
 
-function decide(approved: boolean) {
-  if (draft.value === null) return
-  if (approved) accept()
-  else reject()
-  result.value = approved ? 'accepted' : 'rejected'
+function proposeWalk(time: string, includeLaundry: boolean) {
+  if (!canPropose.value) return
+  const changes: Change[] = [
+    { action: 'update', task_id: morningId, fields: { start_time: time } }
+  ]
+  if (includeLaundry) changes.push({ action: 'create', fields: wash.value })
+  propose(changes)
 }
 
-function reset() {
-  confirmed.value = '8:00'
-  draft.value = null
-  result.value = null
+function decide(id: number, approved: boolean) {
+  if (!morning.value) {
+    reject(id)
+    return
+  }
+  const addedLaundry = approved && withLaundry.value
+  if (approved ? accept(id) : reject(id)) {
+    result.value = { status: approved ? 'accepted' : 'rejected', withLaundry: addedLaundry }
+  }
 }
 </script>
 
 <template>
-  <header>
-    <h1><svg viewBox="0 0 40 40" aria-hidden="true">
-      <path fill="#188574" d="M19 30C8 31 3 24 3 13c12 0 18 6 16 17M20 23C18 10 25 5 37 5c0 12-5 18-17 18"/>
-      <path d="M20 36Q17 22 29 14" stroke="#188574" stroke-width="3" fill="none"/>
-    </svg>秘書ちゃん</h1>
-    <button class="reset" @click="reset">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 1 6"/></svg>
-      最初に戻す
-    </button>
-  </header>
-  <main>
-    <ConversationPanel :confirmed :draft :result :next-time
-      @propose="propose(nextTime)" @decide="decide" @reset="reset" />
-    <ScheduleBar :confirmed :draft />
+  <main class="home">
+    <ConversationPanel :confirmed="displayTime(morning?.task.start_time ?? null)"
+      :draft-id="draft?.id" :proposed="morning?.proposed?.start_time"
+      :with-laundry :laundry-time="displayTime(wash.start_time)" :result="result?.status ?? null"
+      :can-propose="!!canPropose" :summary
+      @propose="proposeWalk" @decide="decide" @reset="$emit('reset')" @add="$emit('edit', today)" />
+    <ScheduleBar v-bind="schedule" :labels @edit="$emit('edit', today, $event)"
+      @toggle="$emit('toggle', $event)" />
   </main>
-  <footer>練習用の予定です。ページを再読み込みすると元に戻ります。</footer>
 </template>

@@ -8,7 +8,7 @@
 
 ## 1. 現在の試作と初版の構成案
 
-現在の[Compose設定](../../compose.yaml)で動くのは `frontend` だけ。[useWalk.ts](../../HishoChan/src/useWalk.ts) が散歩の確定時刻と変更案をメモリに持ち、[HomeView.vue](../../HishoChan/src/HomeView.vue) が会話と予定表に同じ値を渡す。再読み込みで初期状態に戻る。以下はこれから実装する構成案。
+現在の[Compose設定](../../compose.yaml)では `frontend` と `backend` を起動する。Vue は [useWalk.ts](../../HishoChan/src/useWalk.ts) で確定済みの予定と変更案をメモリに持ち、[HomeView.vue](../../HishoChan/src/HomeView.vue) が会話と予定表に同じ値を渡す。Django の SQLite はコンテナ再作成後も残る。Vue はまだ DB に接続していないため、画面は再読み込みで初期状態に戻る。以下は初版の構成案。
 
 ```mermaid
 flowchart TB

@@ -2,7 +2,9 @@
 
 声で伝えた用事を整理し、本人が確認した予定を記録して、必要なときに声をかけるパーソナルアシスタントを目指しています。
 
-現在の Vue 版では、きなこちゃんの散歩を 8:00 から 8:30 に変更する操作を試せます。提案だけでは元の予定が変わらず、承認すると会話と予定表が同時に更新されます。再読み込みで初期状態に戻ります。音声、AI、通知の送信、データ保存は今後の実装です。
+現在の Vue 版では、ホームと予定タブで用事の追加・編集・完了・削除ができます。日付や完了状態で絞り込み、現在と次の予定を確認できます。散歩の時刻変更と洗濯の追加をまとめて提案し、承認してから反映する操作も試せます。
+
+Phase 4.3 で Django と SQLite の開発環境を追加しました。**画面と DB はまだ接続していないため、再読み込みで画面上の予定は初期状態に戻ります。** Vue との API 接続は Phase 4.4、音声・AI・実際の通知はそれ以降に実装します。
 
 ## Docker で起動する
 
@@ -18,10 +20,11 @@ colima start hishochan
 
 別の Mac で初めて専用の Colima 環境を作る場合は、Docker CLI、Compose、Colima を用意し、初回だけ `colima start hishochan --ssh-config=false --mount "$PWD:w"` を実行します。専用環境の共有先はこのフォルダです。Docker Desktop を使う場合はアプリを起動すれば準備完了です。
 
-### Vue の起動
+### Vue と Django の起動
 
 ~~~sh
-docker compose up -d
+docker compose up -d --build
+docker compose ps
 docker compose logs -f frontend
 ~~~
 
@@ -31,16 +34,35 @@ Vite のログに `ready` が出たら [http://127.0.0.1:5173/](http://127.0.0.1
 - `HishoChan/src/` を編集すると、Vite が変更を検知してブラウザに反映します。ポート 5173 はこの PC のループバックアドレスに限定しています。
 - 起動時に `npm ci` がロックファイルから依存関係を復元します。`node_modules` と npm のキャッシュには Docker の名前付きボリュームを使います。ロックファイルを更新したら `docker compose restart frontend` で再インストールできます。
 
+### Django と SQLite の確認
+
+`backend` は Python 3.13 と Django 5.2 を使います。起動時に未適用のマイグレーションを実行し、初回にデモ用の利用者を1人作成します。予定は空の状態から始まります。認証は未実装なので、ローカル環境で架空データを使ってください。
+
+[接続確認用の画面](http://127.0.0.1:8000/health/) に `{"status": "ok"}` と出れば、Django から予定テーブルを読み取れています。ポート 8000 はこの PC のループバックアドレスに限定しています。起動しない場合は `docker compose logs backend` を確認します。
+
+SQLite の保存先は名前付きボリューム `planner_data` 上の `/data/planner.sqlite3` です。通常の `docker compose down` やコンテナの再作成後も残ります。`docker compose down -v` は DB を含むボリュームを削除するため、データを残す場合は使わないでください。
+
+モデル変更時は、通常は読み取り専用のソースのうちマイグレーションの出力先だけを書き込み可能にします。生成した差分を確認してから適用します。設計検証用の SQL を重ねて実行する必要はありません。
+
+~~~sh
+docker compose run --rm --no-deps -v ./backend/planner/migrations:/app/planner/migrations:rw backend python manage.py makemigrations planner
+docker compose exec backend python manage.py migrate
+~~~
+
 ### 動作確認と停止
 
 | 目的 | コマンド |
 |---|---|
 | 起動状態の確認 | `docker compose ps` |
-| 単体テスト | `docker compose exec frontend npm test` |
+| Django のシステムチェック | `docker compose exec backend python manage.py check` |
+| DB の適用状況 | `docker compose exec backend python manage.py showmigrations planner` |
+| モデルとマイグレーションの整合性 | `docker compose exec backend python manage.py makemigrations --check --dry-run` |
+| Django のテスト（独立したテスト DB） | `docker compose exec backend python manage.py test` |
+| Vue の単体テスト | `docker compose exec frontend npm test` |
 | 型チェック | `docker compose exec frontend npm run check` |
 | 型チェックとビルド | `docker compose exec frontend npm run build` |
 | ビルド後にオフライン用 HTML を生成 | `docker compose exec frontend node scripts/preview.mjs` |
-| Vue の停止とコンテナの削除 | `docker compose down` |
+| Vue と Django の停止・コンテナ削除 | `docker compose down` |
 | 専用の Colima 仮想マシンも停止 | `colima stop hishochan` |
 
 生成した HTML は `HishoChan/dist/hisho-step1.html` に出力されます。画面の操作例とコードの読み方は [試作版のガイド](HishoChan/README.md) にまとめています。
@@ -61,5 +83,6 @@ Vite のログに `ready` が出たら [http://127.0.0.1:5173/](http://127.0.0.1
 | [AIエージェント設計](docs/03-detailed-design/07-ai-agent-design.md) | 日本語からのタスク抽出、追加質問と訂正、承認の境界、[抽出結果のJSON Schema](docs/03-detailed-design/07-extraction.schema.json) |
 | [HishoChan/src/](HishoChan/src/) | Vue 3 と TypeScript のソースコード |
 | [HishoChan/tests/](HishoChan/tests/) | 予定変更の単体テスト |
-| [compose.yaml](compose.yaml) | Vue 開発コンテナの起動設定 |
+| [backend/planner/](backend/planner/) | Django のモデル、マイグレーション、接続確認、テスト |
+| [compose.yaml](compose.yaml) | Vue・Django の起動設定と SQLite の保存先 |
 | [AGENTS.md](AGENTS.md) | Codex 向けの作業方針と検証手順 |

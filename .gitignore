@@ -13,3 +13,10 @@ npm-debug.log*
 .env.*
 !.env.example
 !.env.*.example
+
+# Django / SQLite
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.sqlite3-*
+.venv/
